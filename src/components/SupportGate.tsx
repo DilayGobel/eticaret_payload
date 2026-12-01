@@ -33,9 +33,9 @@ export function SupportGate({ children }: { children: React.ReactNode }) {
   return (
     <SupportCtx.Provider value={user}>
       <div className="chips">
-        <Link className="chip" href="/support">Panel</Link>
-        <Link className="chip" href="/support/tickets">Destek Talepleri</Link>
-        <Link className="chip" href="/support/refunds">İade Talepleri</Link>
+        <Link className="chip" href="/support-panel">Panel</Link>
+        <Link className="chip" href="/support-panel/tickets">Destek Talepleri</Link>
+        <Link className="chip" href="/support-panel/refunds">İade Talepleri</Link>
       </div>
       {children}
     </SupportCtx.Provider>

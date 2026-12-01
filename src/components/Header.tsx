@@ -17,10 +17,9 @@ export function Header() {
         {user ? (
           <>
             <Link href="/orders">Siparişlerim</Link>
-            <Link href="/support">Destek</Link>
             {user.role === 'seller' && <Link href="/seller">Mağazam</Link>}
             {(user.role === 'support' || user.role === 'admin') && (
-              <Link href="/support-panel">Destek Paneli</Link>
+              <Link href="/support">Destek Paneli</Link>
             )}
             {user.role === 'admin' && <a href="/admin">Panel</a>}
             <button className="link" onClick={logout}>Çıkış ({user.firstName})</button>
