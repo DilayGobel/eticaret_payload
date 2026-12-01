@@ -42,6 +42,9 @@ export const RefundRequests: CollectionConfig = {
   hooks: {
     beforeValidate: [
       async ({ operation, data, req }) => {
+        if (operation === 'update' && req.user?.role === 'support' && data?.status === 'refunded') {
+          throw new Error('İadeyi sadece admin sonuçlandırabilir. Talebi "Onaylandı" yapın.')
+        }
         if (operation !== 'create') return data
         if (!data?.orderItem) throw new Error('orderItem zorunlu.')
 
@@ -53,7 +56,6 @@ export const RefundRequests: CollectionConfig = {
         })
 
         if (req.user?.role === 'customer') {
-          // Tip koruması: relationship obje de gelse ID de gelse id'yi garantiye alıyoruz
           const orderId = typeof orderItem.order === 'object' ? orderItem.order.id : orderItem.order
 
           const order = await req.payload.findByID({
@@ -124,7 +126,7 @@ export const RefundRequests: CollectionConfig = {
         })
 
 
-          // 3) Siparişin TÜM kalemleri iade/iptal olduysa ödemeyi de "refunded" say.
+        // 3) Siparişin TÜM kalemleri iade/iptal olduysa ödemeyi de "refunded" say.
         const siblings = await req.payload.find({
           collection: 'order-items',
           where: { order: { equals: orderItem.order } },
@@ -178,7 +180,7 @@ export const RefundRequests: CollectionConfig = {
         { label: 'Açıklamaya Uygun Değil', value: 'not_as_described' },
       ],
     },
-    { name: 'refundAmount', type: 'number', required: true, access: { update: () => false }, validate: integerMoney,  },
+    { name: 'refundAmount', type: 'number', required: true, access: { update: () => false }, validate: integerMoney, },
     {
       name: 'status',
       type: 'select',
