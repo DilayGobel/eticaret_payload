@@ -39,8 +39,10 @@ export const Tickets: CollectionConfig = {
           if (isRequester(role)) {
             data.customer = req.user!.id
 
-            // Müşteri başkasının siparişini şikayet konusu yapamasın.
-            if (role === 'customer' && data.relatedOrder) {
+            if (role === 'customer') {
+              if (!data.relatedOrder) {
+                throw new Error('Lütfen destek talebiyle ilgili ürünü seçin.')
+              }
               const own = await getOwnOrderIds(req)
               if (!own.includes(String(data.relatedOrder))) {
                 throw new Error('Bu sipariş size ait değil.')
@@ -49,7 +51,6 @@ export const Tickets: CollectionConfig = {
           }
         }
 
-        // Support temsilcisi bir talebi ilk kez güncellediğinde talep ona atanır.
         if (operation === 'update' && role === 'support') {
           if (!data.assignedTo && !originalDoc?.assignedTo) {
             data.assignedTo = req.user!.id

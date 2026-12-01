@@ -20,13 +20,20 @@ const SELLER_TOPICS = [
   'Hakediş & Ödeme',
 ]
 
+type PurchasedItemOption = {
+  itemId: string
+  orderId: string
+  label: string
+}
+
 export default function HelpCenterPage() {
   const { user, loading: authLoading } = useAuth()
   const router = useRouter()
   const [tickets, setTickets] = useState<any[]>([])
-  const [orders, setOrders] = useState<any[]>([])
+  const [purchasedItems, setPurchasedItems] = useState<PurchasedItemOption[]>([])
+  const [itemsLoading, setItemsLoading] = useState(false)
+  const [selectedItemId, setSelectedItemId] = useState('')
   const [subject, setSubject] = useState('')
-  const [relatedOrder, setRelatedOrder] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -36,15 +43,59 @@ export default function HelpCenterPage() {
 
   const load = useCallback(async () => {
     if (!user || (!isCustomer && !isSeller)) return
-    const reqs: Promise<any>[] = [
-      api(`/tickets?where[customer][equals]=${user.id}&sort=-updatedAt&limit=100&depth=1`),
-    ]
-    if (isCustomer) {
-      reqs.push(api(`/orders?where[customer][equals]=${user.id}&sort=-createdAt&limit=50&depth=0`))
+
+    if (isCustomer) setItemsLoading(true)
+    try {
+      const reqs: Promise<any>[] = [
+        api(`/tickets?where[customer][equals]=${user.id}&sort=-updatedAt&limit=100&depth=1`),
+      ]
+      if (isCustomer) {
+        reqs.push(api(`/orders?where[customer][equals]=${user.id}&sort=-createdAt&limit=50&depth=0`))
+      }
+
+      const [tRes, oRes] = await Promise.all(reqs)
+      setTickets(tRes.docs ?? [])
+
+      if (isCustomer && oRes) {
+        const orderDocs = oRes.docs ?? []
+        if (orderDocs.length === 0) {
+          setPurchasedItems([])
+          return
+        }
+
+        const orderMap = new Map<string, any>(orderDocs.map((o: any) => [String(o.id), o]))
+        const orderIds = [...orderMap.keys()]
+        const itemsRes = await api(
+          `/order-items?where[order][in]=${orderIds.join(',')}&sort=-createdAt&limit=200&depth=2`,
+        )
+
+        const options: PurchasedItemOption[] = (itemsRes.docs ?? []).map((item: any) => {
+          const oid = String(typeof item.order === 'object' ? item.order?.id : item.order)
+          const ord = orderMap.get(oid)
+          const variant = typeof item.variant === 'object' ? item.variant : null
+          const product = typeof variant?.product === 'object' ? variant.product : null
+          const productName = product?.name || variant?.sku || 'Ürün'
+          const optValues = variant?.options
+            ? Object.values(variant.options)
+                .map((v) => String(v ?? '').trim())
+                .filter(Boolean)
+                .join(', ')
+            : ''
+          const orderNo = ord?.orderNumber ? ` — ${ord.orderNumber}` : ''
+          const dateStr = ord?.createdAt ? ` (${new Date(ord.createdAt).toLocaleDateString('tr-TR')})` : ''
+
+          return {
+            itemId: String(item.id),
+            orderId: oid,
+            label: `${productName}${optValues ? ` (${optValues})` : ''}${orderNo}${dateStr}`,
+          }
+        })
+
+        setPurchasedItems(options)
+      }
+    } finally {
+      if (isCustomer) setItemsLoading(false)
     }
-    const [tRes, oRes] = await Promise.all(reqs)
-    setTickets(tRes.docs ?? [])
-    if (oRes) setOrders(oRes.docs ?? [])
   }, [user, isCustomer, isSeller])
 
   useEffect(() => {
@@ -74,6 +125,16 @@ export default function HelpCenterPage() {
   const createTicket = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!subject.trim() || !message.trim() || busy) return
+
+    let selectedProduct: PurchasedItemOption | undefined
+    if (isCustomer) {
+      selectedProduct = purchasedItems.find((p) => p.itemId === selectedItemId)
+      if (!selectedProduct) {
+        setError('Lütfen destek talebi açmak istediğiniz ürünü seçin.')
+        return
+      }
+    }
+
     setBusy(true)
     setError('')
     try {
@@ -81,15 +142,19 @@ export default function HelpCenterPage() {
         method: 'POST',
         body: JSON.stringify({
           subject: subject.trim(),
-          ...(isCustomer && relatedOrder ? { relatedOrder } : {}),
+          ...(selectedProduct ? { relatedOrder: selectedProduct.orderId } : {}),
         }),
       })
       const ticketId = created.doc.id
+      const fullMessage = selectedProduct
+        ? `İlgili Ürün: ${selectedProduct.label}\n\n${message.trim()}`
+        : message.trim()
+
       await api('/ticket-messages', {
         method: 'POST',
         body: JSON.stringify({
           ticket: ticketId,
-          message: message.trim(),
+          message: fullMessage,
         }),
       })
       router.push(`/help/${ticketId}`)
@@ -99,6 +164,8 @@ export default function HelpCenterPage() {
     }
   }
 
+  const customerHasNoProducts = isCustomer && !itemsLoading && purchasedItems.length === 0
+
   return (
     <div className="stack">
       <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -107,7 +174,7 @@ export default function HelpCenterPage() {
           <p className="muted" style={{ margin: '4px 0 0', fontSize: 14 }}>
             {isSeller
               ? 'Mağazanız, ürünleriniz, kargo veya hakediş işlemlerinizle ilgili taleplerinizi buradan iletebilirsiniz.'
-              : 'Siparişleriniz, iade süreçleriniz veya hesabınızla ilgili sorularınızı buradan iletebilirsiniz.'}
+              : 'Sipariş ettiğiniz ürünlerle ilgili sorularınızı veya taleplerinizi ürün seçerek iletebilirsiniz.'}
           </p>
         </div>
         {isSeller && (
@@ -137,23 +204,45 @@ export default function HelpCenterPage() {
           </div>
         )}
 
+        {isCustomer && (
+          <div className="stack" style={{ gap: 6 }}>
+            <label style={{ fontSize: 13, fontWeight: 600 }}>
+              İlgili Ürün <span style={{ color: '#ef4444' }}>*</span>
+            </label>
+            <select
+              value={selectedItemId}
+              onChange={(e) => setSelectedItemId(e.target.value)}
+              required
+              disabled={itemsLoading || purchasedItems.length === 0}
+            >
+              <option value="">
+                {itemsLoading
+                  ? 'Sipariş ettiğiniz ürünler yükleniyor…'
+                  : purchasedItems.length === 0
+                    ? 'Sipariş geçmişinizde ürün bulunmuyor'
+                    : '— İlgili ürünü seçin (Zorunlu) —'}
+              </option>
+              {purchasedItems.map((item) => (
+                <option key={item.itemId} value={item.itemId}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            {customerHasNoProducts && (
+              <span className="muted" style={{ fontSize: 12 }}>
+                Destek talebi oluşturabilmek için sipariş geçmişinizde en az bir ürün bulunmalıdır.
+              </span>
+            )}
+          </div>
+        )}
+
         <input
-          placeholder={isSeller ? 'Konu (örn. Ürün onayı veya hakediş hakkında)' : 'Konu (örn. Kargom hakkında bilgi)'}
+          placeholder={isSeller ? 'Konu (örn. Ürün onayı veya hakediş hakkında)' : 'Konu (örn. Kargo veya ürün hakkında)'}
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
           required
+          disabled={customerHasNoProducts}
         />
-
-        {isCustomer && orders.length > 0 && (
-          <select value={relatedOrder} onChange={(e) => setRelatedOrder(e.target.value)}>
-            <option value="">İlgili Sipariş Seç (Opsiyonel)</option>
-            {orders.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.orderNumber} ({new Date(o.createdAt).toLocaleDateString('tr-TR')})
-              </option>
-            ))}
-          </select>
-        )}
 
         <textarea
           rows={4}
@@ -161,11 +250,17 @@ export default function HelpCenterPage() {
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           required
+          disabled={customerHasNoProducts}
         />
 
         {error && <div className="error">{error}</div>}
 
-        <button type="submit" className="btn" disabled={busy} style={{ maxWidth: 220 }}>
+        <button
+          type="submit"
+          className="btn"
+          disabled={busy || customerHasNoProducts || (isCustomer && !selectedItemId)}
+          style={{ maxWidth: 220 }}
+        >
           {busy ? 'Gönderiliyor…' : 'Talebi Gönder'}
         </button>
       </form>
