@@ -89,32 +89,36 @@ export default function SupportHomePage() {
           </p>
         ) : (
           <div className="stack">
-            {queue.map((t) => (
-              <Link
-                key={t.id}
-                href={`/support/tickets/${t.id}`}
-                className="line"
-                style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
-              >
-                <div>
-                  <strong>{t.ticketNumber}</strong> — {t.subject}
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {new Date(t.createdAt).toLocaleString('tr-TR')}
+            {queue.map((t) => {
+              const customer = typeof t.customer === 'object' ? t.customer : null
+              return (
+                <Link
+                  key={t.id}
+                  href={`/support/tickets/${t.id}`}
+                  className="line"
+                  style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+                >
+                  <div>
+                    <strong>{t.ticketNumber}</strong> — {t.subject}
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {customer ? `${customer.firstName ?? ''} ${customer.lastName ?? ''} (${customer.email}) · ` : ''}
+                      {new Date(t.createdAt).toLocaleString('tr-TR')}
+                    </div>
                   </div>
-                </div>
-                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-                  {t.priority === 'urgent' && <span className="tag">Acil</span>}
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busyId === String(t.id)}
-                    onClick={(e) => claimTicket(e, String(t.id))}
-                  >
-                    {busyId === String(t.id) ? 'Alınıyor…' : 'Üzerime Al'}
-                  </button>
-                </div>
-              </Link>
-            ))}
+                  <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                    {t.priority === 'urgent' && <span className="tag">Acil</span>}
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busyId === String(t.id)}
+                      onClick={(e) => claimTicket(e, String(t.id))}
+                    >
+                      {busyId === String(t.id) ? 'Alınıyor…' : 'Üzerime Al'}
+                    </button>
+                  </div>
+                </Link>
+              )
+            })}
           </div>
         )}
       </div>

@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { createContext, useContext } from 'react'
 import { useAuth } from './Providers'
 
@@ -9,6 +10,7 @@ export const useSupport = () => useContext(SupportCtx) as any
 
 export function SupportGate({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
+  const pathname = usePathname()
 
   if (loading) return <p className="muted">Yükleniyor…</p>
 
@@ -30,12 +32,25 @@ export function SupportGate({ children }: { children: React.ReactNode }) {
     )
   }
 
+  const tabs = [
+    { href: '/support', label: 'Panel', active: pathname === '/support' },
+    { href: '/support/tickets', label: 'Destek Talepleri', active: pathname?.startsWith('/support/tickets') },
+    { href: '/support/refunds', label: 'İade Talepleri', active: pathname?.startsWith('/support/refunds') },
+  ]
+
   return (
     <SupportCtx.Provider value={user}>
       <div className="chips">
-        <Link className="chip" href="/support-panel">Panel</Link>
-        <Link className="chip" href="/support-panel/tickets">Destek Talepleri</Link>
-        <Link className="chip" href="/support-panel/refunds">İade Talepleri</Link>
+        {tabs.map((tab) => (
+          <Link
+            key={tab.href}
+            className="chip"
+            href={tab.href}
+            style={tab.active ? { fontWeight: 700, borderColor: '#ea580c' } : undefined}
+          >
+            {tab.label}
+          </Link>
+        ))}
       </div>
       {children}
     </SupportCtx.Provider>
