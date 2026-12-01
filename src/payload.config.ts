@@ -36,17 +36,16 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
-    components: {
-      beforeDashboard: ['/components/admin/SupportDashboard'],
-    },
   },
-  collections: [Users,
+  collections: [
+    Users,
     Media,
     Categories,
     Sellers,
     Products,
     ProductVariants,
-    Carts, CartItems,
+    Carts,
+    CartItems,
     Coupons,
     Addresses,
     Orders,
@@ -56,7 +55,8 @@ export default buildConfig({
     RefundRequests,
     Tickets,
     TicketMessages,
-    InventoryLogs,],
+    InventoryLogs,
+  ],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: {

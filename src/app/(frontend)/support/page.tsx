@@ -1,88 +1,123 @@
 'use client'
+
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { useAuth } from '@/components/Providers'
+import { useSupport } from '@/components/SupportGate'
 import { api } from '@/lib/api'
 
-const STATUS: Record<string, string> = { open: 'Açık', in_progress: 'İşlemde', resolved: 'Çözüldü', closed: 'Kapatıldı' }
+export default function SupportHomePage() {
+  const user = useSupport()
+  const [counts, setCounts] = useState({
+    unassigned: 0,
+    mine: 0,
+    urgent: 0,
+    pendingRefunds: 0,
+  })
+  const [queue, setQueue] = useState<any[]>([])
+  const [busyId, setBusyId] = useState<string | null>(null)
 
-export default function SupportPage() {
-  const { user, loading } = useAuth()
-  const [tickets, setTickets] = useState<any[]>([])
-  const [orders, setOrders] = useState<any[]>([])
-  const [open, setOpen] = useState<string | null>(null)
-  const [messages, setMessages] = useState<any[]>([])
-  const [reply, setReply] = useState('')
-  const [form, setForm] = useState({ subject: '', message: '', relatedOrder: '' })
-  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    const [u, m, urg, ref, q] = await Promise.all([
+      api('/tickets?where[status][equals]=open&where[assignedTo][exists]=false&limit=1&depth=0'),
+      api(`/tickets?where[assignedTo][equals]=${user.id}&where[status][in]=open,in_progress&limit=1&depth=0`),
+      api('/tickets?where[priority][equals]=urgent&where[status][in]=open,in_progress&limit=1&depth=0'),
+      api('/refund-requests?where[status][equals]=pending_review&limit=1&depth=0'),
+      api('/tickets?where[status][equals]=open&where[assignedTo][exists]=false&sort=createdAt&limit=10&depth=1'),
+    ])
+    setCounts({
+      unassigned: u.totalDocs,
+      mine: m.totalDocs,
+      urgent: urg.totalDocs,
+      pendingRefunds: ref.totalDocs,
+    })
+    setQueue(q.docs)
+  }, [user.id])
 
-  const loadTickets = useCallback(async () => {
-    const [t, o] = await Promise.all([api('/tickets?sort=-createdAt&depth=0&limit=50'), api('/orders?depth=0&limit=50')])
-    setTickets(t.docs); setOrders(o.docs)
-  }, [])
-  const loadMessages = async (id: string) => {
-    setOpen(id)
-    const res = await api(`/ticket-messages?where[ticket][equals]=${id}&sort=createdAt&depth=0&limit=200`)
-    setMessages(res.docs)
-  }
-  useEffect(() => { if (user) loadTickets() }, [user, loadTickets])
+  useEffect(() => {
+    load()
+  }, [load])
 
-  if (loading) return <p className="muted">Yükleniyor…</p>
-  if (!user) return <div className="panel"><Link href="/login">Destek için giriş yap</Link></div>
-
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault(); setError('')
+  const claimTicket = async (e: React.MouseEvent, ticketId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setBusyId(ticketId)
     try {
-      const t = await api('/tickets', { method: 'POST', body: JSON.stringify({ subject: form.subject, relatedOrder: form.relatedOrder || undefined }) })
-      await api('/ticket-messages', { method: 'POST', body: JSON.stringify({ ticket: t.doc.id, message: form.message }) })
-      setForm({ subject: '', message: '', relatedOrder: '' })
-      await loadTickets()
-    } catch (err: any) { setError(err.message) }
-  }
-  const send = async () => {
-    if (!open || !reply.trim()) return
-    await api('/ticket-messages', { method: 'POST', body: JSON.stringify({ ticket: open, message: reply }) })
-    setReply(''); await loadMessages(open)
+      await api(`/tickets/${ticketId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ assignedTo: user.id, status: 'in_progress' }),
+      })
+      await load()
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
-    <div className="two">
-      <div className="stack">
-        <h1>Destek Taleplerim</h1>
-        {tickets.length === 0 && <p className="muted">Henüz talebin yok.</p>}
-        {tickets.map((t) => (
-          <div key={t.id} className="panel stack">
-            <div className="row between" style={{ cursor: 'pointer' }} onClick={() => (open === t.id ? setOpen(null) : loadMessages(t.id))}>
-              <span><strong>{t.ticketNumber}</strong> — {t.subject}</span>
-              <span className="tag">{STATUS[t.status]}</span>
-            </div>
-            {open === t.id && (
-              <>
-                {messages.map((m) => (
-                  <div key={m.id} className="muted" style={{ background: String(m.sender) === String(user.id) ? '#fff4ec' : '#f1f5f9', padding: 8, borderRadius: 8 }}>{m.message}</div>
-                ))}
-                {t.status !== 'closed' && (
-                  <div className="row">
-                    <input style={{ flex: 1 }} placeholder="Yanıt yaz…" value={reply} onChange={(e) => setReply(e.target.value)} />
-                    <button onClick={send}>Gönder</button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        ))}
+    <div className="stack">
+      <h1>Müşteri Hizmetleri Paneli</h1>
+
+      <div className="grid">
+        <Link href="/support/tickets?filter=unassigned" className="panel">
+          <div className="muted">Sahipsiz açık talepler</div>
+          <div className="price" style={{ fontSize: 28 }}>{counts.unassigned}</div>
+        </Link>
+        <Link href="/support/tickets?filter=mine" className="panel">
+          <div className="muted">Bana atanan aktif talepler</div>
+          <div className="price" style={{ fontSize: 28 }}>{counts.mine}</div>
+        </Link>
+        <Link href="/support/tickets?filter=urgent" className="panel">
+          <div className="muted">Acil talepler</div>
+          <div className="price" style={{ fontSize: 28 }}>{counts.urgent}</div>
+        </Link>
+        <Link href="/support/refunds" className="panel">
+          <div className="muted">İncelenmeyi bekleyen iadeler</div>
+          <div className="price" style={{ fontSize: 28 }}>{counts.pendingRefunds}</div>
+        </Link>
       </div>
-      <form className="panel stack" onSubmit={create} style={{ alignSelf: 'start' }}>
-        <h3 style={{ margin: 0 }}>Yeni Talep</h3>
-        <input placeholder="Konu" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
-        <select value={form.relatedOrder} onChange={(e) => setForm({ ...form, relatedOrder: e.target.value })}>
-          <option value="">İlgili sipariş (opsiyonel)</option>
-          {orders.map((o) => <option key={o.id} value={o.id}>{o.orderNumber}</option>)}
-        </select>
-        <textarea rows={5} placeholder="Mesajın" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} required />
-        {error && <div className="error">{error}</div>}
-        <button>Talep Oluştur</button>
-      </form>
+
+      <div className="panel stack">
+        <div className="row between">
+          <h3 style={{ margin: 0 }}>Sırada Bekleyen Talepler</h3>
+          <Link href="/support/tickets" className="muted" style={{ fontSize: 13 }}>
+            Tümünü gör →
+          </Link>
+        </div>
+
+        {queue.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            Sahipsiz talep yok. Yeni gelen şikayet ve yardım istekleri burada listelenir.
+          </p>
+        ) : (
+          <div className="stack">
+            {queue.map((t) => (
+              <Link
+                key={t.id}
+                href={`/support/tickets/${t.id}`}
+                className="line"
+                style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+              >
+                <div>
+                  <strong>{t.ticketNumber}</strong> — {t.subject}
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {new Date(t.createdAt).toLocaleString('tr-TR')}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  {t.priority === 'urgent' && <span className="tag">Acil</span>}
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busyId === String(t.id)}
+                    onClick={(e) => claimTicket(e, String(t.id))}
+                  >
+                    {busyId === String(t.id) ? 'Alınıyor…' : 'Üzerime Al'}
+                  </button>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
