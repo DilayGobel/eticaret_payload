@@ -2,6 +2,7 @@ import type { CollectionConfig, Where } from 'payload'
 import { getOwnOrderIds } from '../access/orderScope'
 
 const isStaff = (role?: string) => role === 'admin' || role === 'support'
+const isRequester = (role?: string) => role === 'customer' || role === 'seller'
 
 export const Tickets: CollectionConfig = {
   slug: 'tickets',
@@ -16,7 +17,7 @@ export const Tickets: CollectionConfig = {
   access: {
     read: ({ req: { user } }) => {
       if (user && isStaff(user.role)) return true
-      if (user && user.role === 'customer') {
+      if (user && isRequester(user.role)) {
         return { customer: { equals: user.id } } as Where
       }
       return false
@@ -28,17 +29,18 @@ export const Tickets: CollectionConfig = {
   hooks: {
     beforeChange: [
       async ({ operation, data, originalDoc, req }) => {
+        if (!data) return data
         const role = req.user?.role
 
         if (operation === 'create') {
           if (!data.ticketNumber) {
             data.ticketNumber = `TCK-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
           }
-          if (role === 'customer') {
+          if (isRequester(role)) {
             data.customer = req.user!.id
 
             // Müşteri başkasının siparişini şikayet konusu yapamasın.
-            if (data.relatedOrder) {
+            if (role === 'customer' && data.relatedOrder) {
               const own = await getOwnOrderIds(req)
               if (!own.includes(String(data.relatedOrder))) {
                 throw new Error('Bu sipariş size ait değil.')
@@ -67,7 +69,7 @@ export const Tickets: CollectionConfig = {
       type: 'relationship',
       relationTo: 'users',
       index: true,
-      filterOptions: { role: { in: ['admin', 'support'] } }, // sadece personel atanabilir
+      filterOptions: { role: { in: ['admin', 'support'] } },
       access: {
         create: ({ req: { user } }) => Boolean(user && isStaff(user.role)),
         update: ({ req: { user } }) => Boolean(user && isStaff(user.role)),
@@ -81,7 +83,7 @@ export const Tickets: CollectionConfig = {
       required: true,
       defaultValue: 'medium',
       access: {
-        create: ({ req: { user } }) => Boolean(user && isStaff(user.role)), // müşteri "acil" seçemesin
+        create: ({ req: { user } }) => Boolean(user && isStaff(user.role)),
       },
       options: [
         { label: 'Düşük', value: 'low' },
@@ -107,9 +109,6 @@ export const Tickets: CollectionConfig = {
       ],
     },
     {
-      // Sanal alan (DB kolonu yok): konuşma geçmişi bilet sayfasında görünür.
-      // Okuma yetkisi ticket-messages kurallarından gelir, yani müşteri
-      // iç notları burada da görmez.
       name: 'messages',
       type: 'join',
       collection: 'ticket-messages',

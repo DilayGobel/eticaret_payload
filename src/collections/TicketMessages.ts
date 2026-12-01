@@ -1,5 +1,6 @@
 import type { CollectionConfig, Where } from 'payload'
-import { getOwnTicketIds } from '../access/ticketScope'
+
+const isRequester = (role?: string) => role === 'customer' || role === 'seller'
 
 export const TicketMessages: CollectionConfig = {
   slug: 'ticket-messages',
@@ -14,10 +15,17 @@ export const TicketMessages: CollectionConfig = {
   access: {
     read: async ({ req }) => {
       if (req.user?.role === 'admin' || req.user?.role === 'support') return true
-      if (req.user?.role === 'customer') {
-        const ticketIds = await getOwnTicketIds(req)
+      if (req.user && isRequester(req.user.role)) {
+        const ownTickets = await req.payload.find({
+          collection: 'tickets',
+          where: { customer: { equals: req.user.id } },
+          pagination: false,
+          depth: 0,
+          overrideAccess: true,
+        })
+        const ticketIds = ownTickets.docs.map((t) => String(t.id))
         if (ticketIds.length === 0) return false
-        // iç not'lar (isInternalNote: true) müşteriden her zaman gizli
+        // İç notlar talep sahibinden her zaman gizlidir
         return {
           and: [{ ticket: { in: ticketIds } }, { isInternalNote: { equals: false } }],
         } as Where
@@ -26,9 +34,19 @@ export const TicketMessages: CollectionConfig = {
     },
     create: async ({ req, data }) => {
       if (req.user?.role === 'admin' || req.user?.role === 'support') return true
-      if (req.user?.role === 'customer') {
-        const ticketIds = await getOwnTicketIds(req)
-        return ticketIds.includes(String(data?.ticket))
+      if (req.user && isRequester(req.user.role)) {
+        if (!data?.ticket) return false
+        const ticket = await req.payload
+          .findByID({
+            collection: 'tickets',
+            id: String(data.ticket),
+            depth: 0,
+            overrideAccess: true,
+          })
+          .catch(() => null)
+        if (!ticket) return false
+        const ownerId = typeof ticket.customer === 'object' ? ticket.customer.id : ticket.customer
+        return String(ownerId) === String(req.user.id)
       }
       return false
     },
@@ -38,12 +56,12 @@ export const TicketMessages: CollectionConfig = {
   hooks: {
     beforeChange: [
       async ({ operation, data, req }) => {
+        if (!data) return data
         if (operation === 'create') {
           data.sender = req.user?.id
-          if (req.user?.role === 'customer') {
-            data.isInternalNote = false // müşteri asla iç not oluşturamaz
+          if (isRequester(req.user?.role)) {
+            data.isInternalNote = false
 
-            // Kapatılmış talebe mesaj yazılamaz; yeni talep açılmalı.
             const ticket = await req.payload.findByID({
               collection: 'tickets',
               id: data.ticket,
@@ -60,9 +78,6 @@ export const TicketMessages: CollectionConfig = {
       },
     ],
     afterChange: [
-      // Mesaj akışı bilet durumunu otomatik yönetir:
-      //  - personel (iç not değil) cevap yazarsa: açık -> işlemde, sahipsizse üstlen
-      //  - müşteri "çözüldü" bir talebe yazarsa: tekrar açılır
       async ({ operation, doc, req }) => {
         if (operation !== 'create') return doc
         const role = req.user?.role
@@ -82,7 +97,7 @@ export const TicketMessages: CollectionConfig = {
           if (doc.isInternalNote) return doc
           if (ticket.status === 'open') patch.status = 'in_progress'
           if (!ticket.assignedTo && role === 'support') patch.assignedTo = req.user!.id
-        } else if (role === 'customer' && ticket.status === 'resolved') {
+        } else if (isRequester(role) && ticket.status === 'resolved') {
           patch.status = 'open'
         }
 

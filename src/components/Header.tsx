@@ -18,6 +18,9 @@ export function Header() {
           <>
             <Link href="/orders">Siparişlerim</Link>
             {user.role === 'seller' && <Link href="/seller">Mağazam</Link>}
+            {(user.role === 'customer' || user.role === 'seller') && (
+              <Link href="/help">Destek</Link>
+            )}
             {(user.role === 'support' || user.role === 'admin') && (
               <Link href="/support">Destek Paneli</Link>
             )}
