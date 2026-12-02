@@ -4,6 +4,15 @@ import { getOwnOrderIds } from '../access/orderScope'
 const isStaff = (role?: string) => role === 'admin' || role === 'support'
 const isRequester = (role?: string) => role === 'customer' || role === 'seller'
 
+const ALLOWED_CUSTOMER_SUBJECTS = [
+  'İade',
+  'Eksik Ürün Gelimi Bildirimi',
+  'Yanlış Ürün Gelimi Bildirimi',
+  'Değişiklik',
+  'Adres Değişikliği',
+  'Siparişi İptal',
+]
+
 export const Tickets: CollectionConfig = {
   slug: 'tickets',
   defaultSort: '-updatedAt',
@@ -42,6 +51,9 @@ export const Tickets: CollectionConfig = {
             if (role === 'customer') {
               if (!data.relatedOrder) {
                 throw new Error('Lütfen destek talebiyle ilgili ürünü seçin.')
+              }
+              if (!ALLOWED_CUSTOMER_SUBJECTS.includes(String(data.subject || '').trim())) {
+                throw new Error('Lütfen geçerli bir talep konusu seçin.')
               }
               const own = await getOwnOrderIds(req)
               if (!own.includes(String(data.relatedOrder))) {

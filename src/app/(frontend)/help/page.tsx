@@ -13,6 +13,35 @@ const STATUS_LABEL: Record<string, string> = {
   closed: 'Kapatıldı',
 }
 
+const ITEM_STATUS_TEXT: Record<string, string> = {
+  pending: 'Yola Çıkmadı',
+  paid: 'Yola Çıkmadı',
+  preparing: 'Hazırlanıyor (Yola Çıkmadı)',
+  shipped: 'Kargoda (Yolda)',
+  delivered: 'Teslim Edildi',
+  cancelled: 'İptal Edildi',
+  refunded: 'İade Edildi',
+}
+
+const POST_DELIVERY_SUBJECTS = [
+  'İade',
+  'Eksik Ürün Gelimi Bildirimi',
+  'Yanlış Ürün Gelimi Bildirimi',
+]
+
+const PRE_SHIPMENT_SUBJECTS = [
+  'Değişiklik',
+  'Adres Değişikliği',
+  'Siparişi İptal',
+]
+
+const REFUND_REASONS = [
+  { value: 'not_as_described', label: 'Açıklamaya Uygun Değil / Vazgeçtim' },
+  { value: 'damaged_product', label: 'Hasarlı Ürün' },
+  { value: 'wrong_item', label: 'Yanlış Ürün' },
+  { value: 'size_exchange', label: 'Beden / Seçenek Değişimi' },
+]
+
 const SELLER_TOPICS = [
   'Mağaza Onayı / Başvuru',
   'Ürün Yayını & Varyant',
@@ -23,6 +52,7 @@ const SELLER_TOPICS = [
 type PurchasedItemOption = {
   itemId: string
   orderId: string
+  itemStatus: string
   label: string
 }
 
@@ -34,6 +64,7 @@ export default function HelpCenterPage() {
   const [itemsLoading, setItemsLoading] = useState(false)
   const [selectedItemId, setSelectedItemId] = useState('')
   const [subject, setSubject] = useState('')
+  const [refundReason, setRefundReason] = useState('not_as_described')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -81,13 +112,15 @@ export default function HelpCenterPage() {
                 .filter(Boolean)
                 .join(', ')
             : ''
+          const status = String(item.itemStatus || 'pending')
+          const statusLabel = ITEM_STATUS_TEXT[status] ? ` [${ITEM_STATUS_TEXT[status]}]` : ''
           const orderNo = ord?.orderNumber ? ` — ${ord.orderNumber}` : ''
-          const dateStr = ord?.createdAt ? ` (${new Date(ord.createdAt).toLocaleDateString('tr-TR')})` : ''
 
           return {
             itemId: String(item.id),
             orderId: oid,
-            label: `${productName}${optValues ? ` (${optValues})` : ''}${orderNo}${dateStr}`,
+            itemStatus: status,
+            label: `${productName}${optValues ? ` (${optValues})` : ''}${orderNo}${statusLabel}`,
           }
         })
 
@@ -122,17 +155,35 @@ export default function HelpCenterPage() {
     )
   }
 
+  const selectedProduct = isCustomer
+    ? purchasedItems.find((p) => p.itemId === selectedItemId)
+    : undefined
+
+  const isDelivered = selectedProduct?.itemStatus === 'delivered'
+  const isInTransit = selectedProduct?.itemStatus === 'shipped'
+  const isClosedItem =
+    selectedProduct?.itemStatus === 'cancelled' || selectedProduct?.itemStatus === 'refunded'
+  const isPreShipment = Boolean(selectedProduct && !isDelivered && !isInTransit && !isClosedItem)
+
+  const availableCustomerSubjects = isDelivered
+    ? POST_DELIVERY_SUBJECTS
+    : isPreShipment
+      ? PRE_SHIPMENT_SUBJECTS
+      : []
+
+  const handleSelectProduct = (itemId: string) => {
+    setSelectedItemId(itemId)
+    setSubject('')
+    setError('')
+  }
+
   const createTicket = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!subject.trim() || !message.trim() || busy) return
 
-    let selectedProduct: PurchasedItemOption | undefined
-    if (isCustomer) {
-      selectedProduct = purchasedItems.find((p) => p.itemId === selectedItemId)
-      if (!selectedProduct) {
-        setError('Lütfen destek talebi açmak istediğiniz ürünü seçin.')
-        return
-      }
+    if (isCustomer && (!selectedProduct || availableCustomerSubjects.length === 0)) {
+      setError('Lütfen uygun bir ürün ve talep konusu seçin.')
+      return
     }
 
     setBusy(true)
@@ -146,8 +197,20 @@ export default function HelpCenterPage() {
         }),
       })
       const ticketId = created.doc.id
+
+      // "İade" seçildiyse müşteri hizmetleri İade Talepleri (/support/refunds) paneline de otomatik düşür
+      if (isCustomer && selectedProduct && subject === 'İade') {
+        await api('/refund-requests', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderItem: selectedProduct.itemId,
+            reason: refundReason,
+          }),
+        }).catch(() => null)
+      }
+
       const fullMessage = selectedProduct
-        ? `İlgili Ürün: ${selectedProduct.label}\n\n${message.trim()}`
+        ? `İlgili Ürün: ${selectedProduct.label}\nTalep Türü: ${subject}\n\n${message.trim()}`
         : message.trim()
 
       await api('/ticket-messages', {
@@ -165,6 +228,9 @@ export default function HelpCenterPage() {
   }
 
   const customerHasNoProducts = isCustomer && !itemsLoading && purchasedItems.length === 0
+  const customerCanSubmit = Boolean(
+    selectedProduct && availableCustomerSubjects.length > 0 && subject && message.trim(),
+  )
 
   return (
     <div className="stack">
@@ -174,7 +240,7 @@ export default function HelpCenterPage() {
           <p className="muted" style={{ margin: '4px 0 0', fontSize: 14 }}>
             {isSeller
               ? 'Mağazanız, ürünleriniz, kargo veya hakediş işlemlerinizle ilgili taleplerinizi buradan iletebilirsiniz.'
-              : 'Sipariş ettiğiniz ürünlerle ilgili sorularınızı veya taleplerinizi ürün seçerek iletebilirsiniz.'}
+              : 'İşlem yapmak istediğiniz ürünü seçin; teslimat durumuna göre uygun talep seçenekleri otomatik açılır.'}
           </p>
         </div>
         {isSeller && (
@@ -189,68 +255,142 @@ export default function HelpCenterPage() {
         <h3 style={{ margin: 0 }}>Yeni Destek Talebi Oluştur</h3>
 
         {isSeller && (
-          <div className="chips" style={{ margin: 0 }}>
-            {SELLER_TOPICS.map((topic) => (
-              <button
-                key={topic}
-                type="button"
-                className="chip"
-                onClick={() => setSubject(topic)}
-                style={{ cursor: 'pointer' }}
-              >
-                {topic}
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="chips" style={{ margin: 0 }}>
+              {SELLER_TOPICS.map((topic) => (
+                <button
+                  key={topic}
+                  type="button"
+                  className="chip"
+                  onClick={() => setSubject(topic)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {topic}
+                </button>
+              ))}
+            </div>
+            <input
+              placeholder="Konu (örn. Ürün onayı veya hakediş hakkında)"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              required
+            />
+          </>
         )}
 
         {isCustomer && (
-          <div className="stack" style={{ gap: 6 }}>
-            <label style={{ fontSize: 13, fontWeight: 600 }}>
-              İlgili Ürün <span style={{ color: '#ef4444' }}>*</span>
-            </label>
-            <select
-              value={selectedItemId}
-              onChange={(e) => setSelectedItemId(e.target.value)}
-              required
-              disabled={itemsLoading || purchasedItems.length === 0}
-            >
-              <option value="">
-                {itemsLoading
-                  ? 'Sipariş ettiğiniz ürünler yükleniyor…'
-                  : purchasedItems.length === 0
-                    ? 'Sipariş geçmişinizde ürün bulunmuyor'
-                    : '— İlgili ürünü seçin (Zorunlu) —'}
-              </option>
-              {purchasedItems.map((item) => (
-                <option key={item.itemId} value={item.itemId}>
-                  {item.label}
+          <>
+            {/* 1. Adım: Ürün Seçimi */}
+            <div className="stack" style={{ gap: 6 }}>
+              <label style={{ fontSize: 13, fontWeight: 600 }}>
+                1. İlgili Ürün <span style={{ color: '#ef4444' }}>*</span>
+              </label>
+              <select
+                value={selectedItemId}
+                onChange={(e) => handleSelectProduct(e.target.value)}
+                required
+                disabled={itemsLoading || purchasedItems.length === 0}
+              >
+                <option value="">
+                  {itemsLoading
+                    ? 'Sipariş ettiğiniz ürünler yükleniyor…'
+                    : purchasedItems.length === 0
+                      ? 'Sipariş geçmişinizde ürün bulunmuyor'
+                      : '— İlgili ürünü seçin (Zorunlu) —'}
                 </option>
-              ))}
-            </select>
-            {customerHasNoProducts && (
-              <span className="muted" style={{ fontSize: 12 }}>
-                Destek talebi oluşturabilmek için sipariş geçmişinizde en az bir ürün bulunmalıdır.
-              </span>
-            )}
-          </div>
-        )}
+                {purchasedItems.map((item) => (
+                  <option key={item.itemId} value={item.itemId}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <input
-          placeholder={isSeller ? 'Konu (örn. Ürün onayı veya hakediş hakkında)' : 'Konu (örn. Kargo veya ürün hakkında)'}
-          value={subject}
-          onChange={(e) => setSubject(e.target.value)}
-          required
-          disabled={customerHasNoProducts}
-        />
+            {/* 2. Adım: Teslimat Durumuna Göre Konu Seçimi */}
+            {selectedProduct && isInTransit && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  background: '#fff7ed',
+                  border: '1px solid #fed7aa',
+                  color: '#9a3412',
+                  fontSize: 13,
+                }}
+              >
+                Bu ürün şu an <strong>kargoda (yolda)</strong>. Yola çıktığı için iptal veya adres değişikliği
+                yapılamaz; ürün teslim edildikten sonra <strong>İade</strong>,{' '}
+                <strong>Eksik Ürün Gelimi Bildirimi</strong> veya{' '}
+                <strong>Yanlış Ürün Gelimi Bildirimi</strong> oluşturabilirsiniz.
+              </div>
+            )}
+
+            {selectedProduct && isClosedItem && (
+              <div className="muted" style={{ fontSize: 13 }}>
+                Bu ürün zaten iptal veya iade edilmiş durumda.
+              </div>
+            )}
+
+            {selectedProduct && availableCustomerSubjects.length > 0 && (
+              <div className="stack" style={{ gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>
+                  2. Talep Türü ({isDelivered ? 'Teslim Edildi' : 'Yola Çıkmadan Önce'}){' '}
+                  <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  {availableCustomerSubjects.map((opt) => {
+                    const active = subject === opt
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setSubject(opt)}
+                        style={{
+                          padding: '8px 14px',
+                          borderRadius: 8,
+                          border: active ? '2px solid #ea580c' : '1px solid #cbd5e1',
+                          background: active ? '#fff7ed' : '#ffffff',
+                          color: active ? '#ea580c' : '#1e293b',
+                          fontWeight: active ? 600 : 400,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {opt}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {subject === 'İade' && (
+              <div className="stack" style={{ gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>İade Nedeni</label>
+                <select value={refundReason} onChange={(e) => setRefundReason(e.target.value)}>
+                  {REFUND_REASONS.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </>
+        )}
 
         <textarea
           rows={4}
-          placeholder="Talebinizi veya yaşadığınız sorunu detaylıca yazın..."
+          placeholder={
+            subject === 'Adres Değişikliği'
+              ? 'Yeni teslimat adresinizi açıkça yazın...'
+              : subject === 'Değişiklik'
+                ? 'İstediğiniz renk, beden veya seçenek değişikliğini yazın...'
+                : 'Talebinizle ilgili açıklamayı yazın...'
+          }
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           required
-          disabled={customerHasNoProducts}
+          disabled={customerHasNoProducts || (isCustomer && availableCustomerSubjects.length === 0)}
         />
 
         {error && <div className="error">{error}</div>}
@@ -258,7 +398,7 @@ export default function HelpCenterPage() {
         <button
           type="submit"
           className="btn"
-          disabled={busy || customerHasNoProducts || (isCustomer && !selectedItemId)}
+          disabled={busy || (isCustomer ? !customerCanSubmit : !subject.trim() || !message.trim())}
           style={{ maxWidth: 220 }}
         >
           {busy ? 'Gönderiliyor…' : 'Talebi Gönder'}
