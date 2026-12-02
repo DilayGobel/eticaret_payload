@@ -31,7 +31,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const res = await api('/carts/summary')
       if (mine !== seq.current) return
       const next: Record<string, number> = {}
-      for (const i of res.items || []) next[i.variantId] = i.quantity
+      for (const i of res.items || []) {
+        if (i.variantId && i.variantId !== 'null' && i.variantId !== 'undefined' && i.quantity > 0) {
+          next[i.variantId] = i.quantity
+        }
+      }
       setQty(next)
       setVersion((v) => v + 1)
       setSyncVersion((v) => v + 1)
@@ -50,11 +54,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     async (variantId: string, delta: number, selectedOptions?: Record<string, string>) => {
       const id = String(variantId)
 
-      // 1. UI'ı anında güncelle (0ms)
       setQty((q) => ({ ...q, [id]: Math.max(0, (q[id] || 0) + delta) }))
       setVersion((v) => v + 1)
 
-      // 2. Hızlı ardışık tıklamaları tek bir delta altında biriktir
       pendingDelta.current[id] = (pendingDelta.current[id] || 0) + delta
       if (selectedOptions) pendingOptions.current[id] = selectedOptions
 
@@ -88,7 +90,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   )
 
-  const count = useMemo(() => Object.values(qty).reduce((s, n) => s + n, 0), [qty])
+  const count = useMemo(
+    () =>
+      Object.entries(qty).reduce(
+        (s, [id, n]) => (id && id !== 'null' && id !== 'undefined' && n > 0 ? s + n : s),
+        0,
+      ),
+    [qty],
+  )
   const value = useMemo(
     () => ({ qty, loading, count, version, syncVersion, change, refresh }),
     [qty, loading, count, version, syncVersion, change, refresh],
@@ -108,7 +117,6 @@ export function useCartDetails() {
   const [rawItems, setRawItems] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Sadece ilk yüklemede, giriş/çıkışta veya listede olmayan yeni bir varyant eklendiğinde sunucuya git
   const hasUnfetchedVariant = useMemo(() => {
     const known = new Set(rawItems.map((i) => String(typeof i.variant === 'object' ? i.variant?.id : i.variant)))
     return Object.entries(qty).some(([id, q]) => q > 0 && !known.has(id))
@@ -129,11 +137,11 @@ export function useCartDetails() {
     }
   }, [syncVersion, hasUnfetchedVariant])
 
-  // Sepet sayfasındaki miktar ve ara toplamı anlık (optimistic) yansıt
   const items = useMemo(() => {
     return rawItems
+      .filter((item) => item?.variant && typeof item.variant === 'object' && item.variant.product && typeof item.variant.product === 'object')
       .map((item) => {
-        const vid = String(typeof item.variant === 'object' ? item.variant?.id : item.variant)
+        const vid = String(item.variant.id)
         const liveQty = qty[vid] !== undefined ? qty[vid] : item.quantity
         return { ...item, quantity: liveQty }
       })

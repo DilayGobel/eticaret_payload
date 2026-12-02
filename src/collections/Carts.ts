@@ -123,8 +123,13 @@ export const Carts: CollectionConfig = {
 
         for (const item of guestItems.docs) {
           const variant = item.variant as any
-          const variantId = typeof variant === 'object' ? variant.id : variant
-          const stock = typeof variant === 'object' ? Number(variant.stock) : Infinity
+          if (!variant || typeof variant !== 'object') {
+            await req.payload.delete({ collection: 'cart-items', id: item.id, overrideAccess: true })
+            continue
+          }
+
+          const variantId = variant.id
+          const stock = Number(variant.stock ?? Infinity)
 
           const existing = await req.payload.find({
             collection: 'cart-items',
@@ -178,28 +183,68 @@ export const Carts: CollectionConfig = {
         const cartsRes = await req.payload.find({
           collection: 'carts',
           where,
-          limit: 1,
+          sort: 'createdAt',
+          limit: 10,
           depth: 0,
           overrideAccess: true,
         })
-        const cart = cartsRes.docs[0]
-        if (!cart) return Response.json({ cartId: null, items: [] })
+        const primaryCart = cartsRes.docs[0]
+        if (!primaryCart) return Response.json({ cartId: null, items: [] })
+
+        // Aynı kullanıcıya ait olası mükerrer sepetler varsa ana sepete aktar
+        if (cartsRes.docs.length > 1) {
+          for (const extraCart of cartsRes.docs.slice(1)) {
+            const extraItems = await req.payload.find({
+              collection: 'cart-items',
+              where: { cart: { equals: extraCart.id } },
+              depth: 0,
+              pagination: false,
+              overrideAccess: true,
+            })
+            for (const ei of extraItems.docs) {
+              await req.payload.update({
+                collection: 'cart-items',
+                id: ei.id,
+                data: { cart: primaryCart.id },
+                depth: 0,
+                overrideAccess: true,
+              })
+            }
+            await req.payload.delete({ collection: 'carts', id: extraCart.id, overrideAccess: true })
+          }
+        }
 
         const itemsRes = await req.payload.find({
           collection: 'cart-items',
-          where: { cart: { equals: cart.id } },
-          depth: 0,
+          where: { cart: { equals: primaryCart.id } },
+          depth: 2,
           pagination: false,
-          select: { variant: true, quantity: true },
           overrideAccess: true,
         })
 
+        const validItems: { variantId: string; quantity: number }[] = []
+
+        for (const i of itemsRes.docs) {
+          const v = i.variant as any
+          const p = v && typeof v === 'object' ? v.product : null
+
+          // Varyantı veya ürünü silinmiş hayalet satırı temizle
+          if (!v || typeof v !== 'object' || !p || typeof p !== 'object' || Number(i.quantity) <= 0) {
+            await req.payload
+              .delete({ collection: 'cart-items', id: i.id, overrideAccess: true })
+              .catch(() => null)
+            continue
+          }
+
+          validItems.push({
+            variantId: String(v.id),
+            quantity: Number(i.quantity),
+          })
+        }
+
         return Response.json({
-          cartId: cart.id,
-          items: itemsRes.docs.map((i) => ({
-            variantId: String(i.variant),
-            quantity: i.quantity,
-          })),
+          cartId: primaryCart.id,
+          items: validItems,
         })
       },
     },
@@ -232,6 +277,7 @@ export const Carts: CollectionConfig = {
           req.payload.find({
             collection: 'carts',
             where: cartWhere,
+            sort: 'createdAt',
             limit: 1,
             depth: 0,
             overrideAccess: true,
@@ -246,8 +292,6 @@ export const Carts: CollectionConfig = {
 
         let targetVariant = baseVariant
 
-        // Eğer kullanıcı belirli seçenekler (örn: Pembe / Blue / Kablosuz) seçtiyse ve ana varyant çoklu seçenek içeriyorsa,
-        // sadece seçilen seçeneklere sahip alt varyantı bul veya otomatik oluştur!
         if (selectedOptions && Object.keys(selectedOptions).length > 0) {
           const currentOpts = (baseVariant.options as Record<string, any>) || {}
           if (!isExactMatch(currentOpts, selectedOptions)) {
@@ -271,7 +315,6 @@ export const Carts: CollectionConfig = {
               const optSuffix = Object.values(selectedOptions).map(codeSlug).join('-')
               const candidateSku = `${baseSku}-${optSuffix}`
 
-              // SKU çakışmasını önle
               const skuCheck = allProductVariants.docs.some((v) => v.sku === candidateSku)
               const finalSku = skuCheck
                 ? `${candidateSku}-${Date.now().toString(36).slice(-3).toUpperCase()}`
