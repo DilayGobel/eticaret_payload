@@ -27,9 +27,110 @@ export const Orders: CollectionConfig = {
       if (user?.role === 'customer') return { customer: { equals: user.id } }
       return false
     },
-    create: () => false, // SADECE /api/orders/place-from-cart üzerinden
+    create: () => false,
     update: ({ req: { user } }) => user?.role === 'admin' || user?.role === 'support',
     delete: ({ req: { user } }) => user?.role === 'admin',
+  },
+  hooks: {
+    afterChange: [
+      async ({ operation, doc, previousDoc, req }) => {
+        if (operation !== 'update' || doc.status === previousDoc?.status) return doc
+
+        if (doc.status === 'paid' || doc.status === 'completed') {
+          const orderItems = await req.payload.find({
+            collection: 'order-items',
+            where: { order: { equals: doc.id } },
+            pagination: false,
+            depth: 0,
+            overrideAccess: true,
+          })
+
+          // Kargo kaydı yoksa satıcı bazında otomatik oluştur
+          const existingShipments = await req.payload.find({
+            collection: 'shipments',
+            where: { order: { equals: doc.id } },
+            pagination: false,
+            depth: 0,
+            overrideAccess: true,
+          })
+
+          const existingSellerIds = new Set(
+            existingShipments.docs.map((s: any) =>
+              String(typeof s.seller === 'object' ? s.seller.id : s.seller),
+            ),
+          )
+
+          const allSellerIds = [
+            ...new Set(
+              orderItems.docs.map((i: any) =>
+                String(typeof i.seller === 'object' ? i.seller.id : i.seller),
+              ),
+            ),
+          ]
+
+          for (const sellerId of allSellerIds) {
+            if (!existingSellerIds.has(sellerId)) {
+              const created = await req.payload.create({
+                collection: 'shipments',
+                data: {
+                  order: doc.id,
+                  seller: sellerId,
+                  orderNumber: doc.orderNumber,
+                  shippingAddress: doc.shippingAddress,
+                  status: doc.status === 'completed' ? 'delivered' : 'label_created',
+                  deliveryCode: String(randomInt(100000, 999999)),
+                },
+                depth: 0,
+                overrideAccess: true,
+              })
+              existingShipments.docs.push(created)
+            }
+          }
+
+          if (doc.status === 'paid') {
+            for (const item of orderItems.docs) {
+              if (item.itemStatus === 'pending') {
+                await req.payload.update({
+                  collection: 'order-items',
+                  id: item.id,
+                  data: { itemStatus: 'preparing' },
+                  depth: 0,
+                  overrideAccess: true,
+                })
+              }
+            }
+          }
+
+          if (doc.status === 'completed') {
+            for (const item of orderItems.docs) {
+              if (!['cancelled', 'refunded', 'delivered'].includes(item.itemStatus)) {
+                await req.payload.update({
+                  collection: 'order-items',
+                  id: item.id,
+                  data: { itemStatus: 'delivered' },
+                  depth: 0,
+                  overrideAccess: true,
+                })
+              }
+            }
+
+            for (const sh of existingShipments.docs) {
+              if (sh.status !== 'delivered' && sh.status !== 'failed') {
+                await req.payload.update({
+                  collection: 'shipments',
+                  id: sh.id,
+                  data: { status: 'delivered' },
+                  depth: 0,
+                  overrideAccess: true,
+                })
+              }
+            }
+          }
+        }
+
+        return doc
+      },
+    ],
   },
   endpoints: [
     // ───────────────────────── SİPARİŞ VER ─────────────────────────
@@ -46,7 +147,6 @@ export const Orders: CollectionConfig = {
           return Response.json({ error: 'Geçersiz ödeme yöntemi.' }, { status: 400 })
         }
 
-        // Adres: kayıtlı adres ID'si (önerilen) ya da serbest obje. Her iki durumda da DONDURULMUŞ KOPYA saklanır.
         let shippingAddress: any = rawAddress
         if (addressId) {
           const addr = await req.payload.findByID({
@@ -65,7 +165,6 @@ export const Orders: CollectionConfig = {
           return Response.json({ error: 'Teslimat adresi zorunlu.' }, { status: 400 })
         }
 
-        // Kullanıcının varsa tüm sepetlerini çek
         const cartsRes = await req.payload.find({
           collection: 'carts',
           where: { user: { equals: req.user.id } },
@@ -78,7 +177,6 @@ export const Orders: CollectionConfig = {
 
         const userCartIds = cartsRes.docs.map((c) => c.id)
 
-        // Bu sepetlere bağlı tüm satırları getir
         const itemsRes = await req.payload.find({
           collection: 'cart-items',
           where: { cart: { in: userCartIds } },
@@ -88,7 +186,6 @@ export const Orders: CollectionConfig = {
         })
         if (itemsRes.docs.length === 0) return Response.json({ error: 'Sepetiniz boş.' }, { status: 400 })
 
-        // Satın alınabilirlik: ürün yayında + satıcı onaylı olmalı
         for (const item of itemsRes.docs as any[]) {
           const variant = item.variant
           const product = variant?.product
@@ -108,7 +205,6 @@ export const Orders: CollectionConfig = {
 
         try {
           const result = await db.transaction(async (tx: any) => {
-            // Deadlock olmasın diye varyantları hep aynı sırada kilitle
             const items = [...(itemsRes.docs as any[])].sort((a, b) =>
               String(a.variant.id).localeCompare(String(b.variant.id)),
             )
@@ -120,7 +216,6 @@ export const Orders: CollectionConfig = {
               const variant = item.variant
               const seller = variant.product.seller
 
-              // Satır kilidi: fiyat/stok bu noktadan sonra değişemez
               const [row] = await tx
                 .select({ price: t.product_variants.price, stock: t.product_variants.stock })
                 .from(t.product_variants)
@@ -147,7 +242,7 @@ export const Orders: CollectionConfig = {
                 updatedAt: now(),
               })
 
-              const unitPrice = Number(row.price) // her zaman DB fiyatı
+              const unitPrice = Number(row.price)
               const commissionRate = Number(seller.commissionRate)
               const lineTotal = unitPrice * item.quantity
               const commissionAmount = Math.round((lineTotal * commissionRate) / 100)
@@ -163,7 +258,6 @@ export const Orders: CollectionConfig = {
               })
             }
 
-            // Kupon: kilitle, doğrula, sayacı AYNI transaction'da artır (yarış durumu yok)
             let couponId: string | null = null
             let discountAmount = 0
             if (couponCode) {
@@ -184,7 +278,7 @@ export const Orders: CollectionConfig = {
                 .where(eq(t.coupons.id, coupon.id))
             }
 
-            const shippingFee = calcShipping(subtotal - discountAmount) // sunucu hesaplar
+            const shippingFee = calcShipping(subtotal - discountAmount)
             const finalAmount = subtotal - discountAmount + shippingFee
 
             const [order] = await tx
@@ -204,7 +298,6 @@ export const Orders: CollectionConfig = {
               })
               .returning({ id: t.orders.id })
 
-            // Split-order: kalemler satıcı bazlı
             for (const line of lines) {
               await tx.insert(t.order_items).values({
                 order: order.id,
@@ -224,7 +317,6 @@ export const Orders: CollectionConfig = {
               updatedAt: now(),
             })
 
-            // Sepeti de aynı transaction'da boşalt: Kullanıcının tüm sepetlerini ve satırlarını temizle
             for (const cartId of userCartIds) {
               await tx.delete(t.cart_items).where(eq(t.cart_items.cart, cartId))
               await tx.delete(t.carts).where(eq(t.carts.id, cartId))
@@ -246,7 +338,6 @@ export const Orders: CollectionConfig = {
     },
 
     // ───────────────────────── SİPARİŞ İPTAL ─────────────────────────
-    // Sadece ödeme beklenen siparişler iptal edilir (ödenmişler iade akışından geçer).
     {
       path: '/:id/cancel',
       method: 'post',
@@ -267,7 +358,6 @@ export const Orders: CollectionConfig = {
               .where(eq(t.orders.id, orderId))
               .for('update')
 
-            // Başkasının siparişi için "var/yok" bilgisi sızdırma
             if (!order || (req.user!.role !== 'admin' && String(order.customer) !== String(req.user!.id))) {
               throw new HttpError('Sipariş bulunamadı.', 404)
             }

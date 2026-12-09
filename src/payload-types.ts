@@ -90,7 +90,11 @@ export interface Config {
     'payload-preferences': PayloadPreference;
     'payload-migrations': PayloadMigration;
   };
-  collectionsJoins: {};
+  collectionsJoins: {
+    tickets: {
+      messages: 'ticket-messages';
+    };
+  };
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
@@ -185,7 +189,7 @@ export interface User {
  */
 export interface Media {
   id: string;
-  alt: string;
+  alt?: string | null;
   updatedAt: string;
   createdAt: string;
   url?: string | null;
@@ -195,8 +199,6 @@ export interface Media {
   filesize?: number | null;
   width?: number | null;
   height?: number | null;
-  focalX?: number | null;
-  focalY?: number | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -263,9 +265,6 @@ export interface ProductVariant {
    * Kuruş cinsinden tam sayı (örn: 25000 = 250.00 TL). Ondalık YOK.
    */
   price: number;
-  /**
-   * Stok girişi için Inventory Logs kullanın.
-   */
   stock: number;
   /**
    * Örn: {"renk":"Siyah","beden":"42"}
@@ -445,6 +444,23 @@ export interface Shipment {
    */
   carrier?: string | null;
   trackingNumber?: string | null;
+  /**
+   * Teslimat sırasında kuryeye verilen 6 haneli doğrulama kodu.
+   */
+  deliveryCode?: string | null;
+  /**
+   * Kargo hareket geçmişi zaman çizelgesi.
+   */
+  trackingHistory?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  deliveredAt?: string | null;
   status: 'label_created' | 'in_transit' | 'out_for_delivery' | 'delivered' | 'failed';
   updatedAt: string;
   createdAt: string;
@@ -479,6 +495,11 @@ export interface Ticket {
   relatedOrder?: (string | null) | Order;
   priority: 'low' | 'medium' | 'high' | 'urgent';
   status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  messages?: {
+    docs?: (string | TicketMessage)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   updatedAt: string;
   createdAt: string;
 }
@@ -701,8 +722,6 @@ export interface MediaSelect<T extends boolean = true> {
   filesize?: T;
   width?: T;
   height?: T;
-  focalX?: T;
-  focalY?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -873,6 +892,9 @@ export interface ShipmentsSelect<T extends boolean = true> {
   shippingAddress?: T;
   carrier?: T;
   trackingNumber?: T;
+  deliveryCode?: T;
+  trackingHistory?: T;
+  deliveredAt?: T;
   status?: T;
   updatedAt?: T;
   createdAt?: T;
@@ -902,6 +924,7 @@ export interface TicketsSelect<T extends boolean = true> {
   relatedOrder?: T;
   priority?: T;
   status?: T;
+  messages?: T;
   updatedAt?: T;
   createdAt?: T;
 }
