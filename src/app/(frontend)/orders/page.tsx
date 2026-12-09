@@ -437,45 +437,6 @@ export default function OrdersPage() {
                   </div>
                 )
               })}
-
-              {o.status === 'pending_payment' && (
-                <div className="row" style={{ gap: 8 }}>
-                  {process.env.NODE_ENV !== 'production' && (
-                    <button
-                      type="button"
-                      disabled={busyKey === `pay-${o.id}`}
-                      onClick={() =>
-                        act(
-                          `pay-${o.id}`,
-                          () =>
-                            api('/payments/simulate', {
-                              method: 'POST',
-                              body: JSON.stringify({ orderId: o.id }),
-                            }),
-                          'Ödeme simüle edildi.',
-                        )
-                      }
-                    >
-                      Ödemeyi Tamamla (test)
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={busyKey === `cancel-${o.id}`}
-                    onClick={() =>
-                      confirm('Sipariş iptal edilsin mi?') &&
-                      act(
-                        `cancel-${o.id}`,
-                        () => api(`/orders/${o.id}/cancel`, { method: 'POST' }),
-                        'Sipariş iptal edildi.',
-                      )
-                    }
-                  >
-                    İptal Et
-                  </button>
-                </div>
-              )}
             </div>
           )
         })}
