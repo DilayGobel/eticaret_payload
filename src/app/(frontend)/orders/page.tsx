@@ -49,29 +49,31 @@ export default function OrdersPage() {
   const [items, setItems] = useState<any[]>([])
   const [refunds, setRefunds] = useState<any[]>([])
   const [shipments, setShipments] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [reason, setReason] = useState('damaged_product')
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({})
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const o = await api('/orders?sort=-createdAt&depth=0&limit=50')
-    setOrders(o.docs)
-    if (o.docs.length === 0) return
-    const ids = o.docs.map((x: any) => x.id).join(',')
-    const [it, rf, sh] = await Promise.all([
-      api(`/order-items?where[order][in]=${ids}&depth=3&limit=500`),
-      api('/refund-requests?depth=0&limit=200'),
-      api(`/shipments?where[order][in]=${ids}&depth=0&limit=200`),
-    ])
-    setItems(it.docs)
-    setRefunds(rf.docs)
-    setShipments(sh.docs)
+    try {
+      const data = await api('/orders/my-list')
+      setOrders(data.orders || [])
+      setItems(data.items || [])
+      setRefunds(data.refunds || [])
+      setShipments(data.shipments || [])
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
-    if (user) load()
-  }, [user, load])
+    if (user) {
+      load()
+    } else if (!authLoading) {
+      setLoading(false)
+    }
+  }, [user, authLoading, load])
 
   const act = async (key: string, fn: () => Promise<any>, ok: string) => {
     setMsg(null)
@@ -87,7 +89,7 @@ export default function OrdersPage() {
     }
   }
 
-  if (authLoading) return <p className="muted">Yükleniyor…</p>
+  if (authLoading || loading) return <p className="muted">Yükleniyor…</p>
   if (!user) {
     return (
       <div className="panel">

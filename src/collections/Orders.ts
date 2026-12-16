@@ -132,6 +132,96 @@ export const Orders: CollectionConfig = {
     ],
   },
   endpoints: [
+    // ───────────────────────── HIZLI SİPARİŞ LİSTESİ (TEK İSTEK) ─────────────────────────
+    {
+      path: '/my-list',
+      method: 'get',
+      handler: async (req) => {
+        if (!req.user) return Response.json({ error: 'Giriş yapmalısınız.' }, { status: 401 })
+
+        const ordersRes = await req.payload.find({
+          collection: 'orders',
+          where: { customer: { equals: req.user.id } },
+          sort: '-createdAt',
+          depth: 0,
+          limit: 50,
+          overrideAccess: true,
+        })
+
+        const orders = ordersRes.docs
+        if (orders.length === 0) {
+          return Response.json({ orders: [], items: [], refunds: [], shipments: [] })
+        }
+
+        const orderIds = orders.map((o) => String(o.id))
+
+        const [itemsRes, shipmentsRes] = await Promise.all([
+          req.payload.find({
+            collection: 'order-items',
+            where: { order: { in: orderIds } },
+            depth: 2,
+            limit: 500,
+            overrideAccess: true,
+          }),
+          req.payload.find({
+            collection: 'shipments',
+            where: { order: { in: orderIds } },
+            depth: 0,
+            limit: 200,
+            overrideAccess: true,
+          }),
+        ])
+
+        const itemIds = itemsRes.docs.map((i) => String(i.id))
+        const refundsRes =
+          itemIds.length > 0
+            ? await req.payload.find({
+                collection: 'refund-requests',
+                where: { orderItem: { in: itemIds } },
+                depth: 0,
+                limit: 200,
+                overrideAccess: true,
+              })
+            : { docs: [] }
+
+        // Base64 görselleri ve ağır alt ilişkileri ayıklayarak yalnızca gerekli alanları döndür
+        const slimItems = itemsRes.docs.map((it: any) => {
+          const v = typeof it.variant === 'object' && it.variant ? it.variant : null
+          const p = v && typeof v.product === 'object' && v.product ? v.product : null
+          return {
+            id: it.id,
+            order: typeof it.order === 'object' ? it.order?.id : it.order,
+            seller: typeof it.seller === 'object' ? it.seller?.id : it.seller,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            itemStatus: it.itemStatus,
+            variant: v
+              ? {
+                  id: v.id,
+                  sku: v.sku,
+                  price: v.price,
+                  options: v.options,
+                  product: p
+                    ? {
+                        id: p.id,
+                        name: p.name,
+                        slug: p.slug,
+                      }
+                    : null,
+                }
+              : null,
+          }
+        })
+
+        return Response.json({
+          orders,
+          items: slimItems,
+          refunds: refundsRes.docs,
+          shipments: shipmentsRes.docs,
+        })
+      },
+    },
+
     // ───────────────────────── ÖDEME ONAYLA (TEST / SİMÜLASYON) ─────────────────────────
     {
       path: '/confirm-payment',
@@ -166,7 +256,6 @@ export const Orders: CollectionConfig = {
           return Response.json({ error: 'İptal edilmiş sipariş ödenemez.' }, { status: 400 })
         }
 
-        // Ödeme kaydını "success" yap
         const payments = await req.payload.find({
           collection: 'payments',
           where: { order: { equals: String(orderId) } },
@@ -186,7 +275,6 @@ export const Orders: CollectionConfig = {
           }
         }
 
-        // Siparişi "paid" yap (afterChange hook'u kargo + teslimat kodunu da oluşturur)
         if (order.status === 'pending_payment') {
           await req.payload.update({
             collection: 'orders',
