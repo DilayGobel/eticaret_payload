@@ -1,4 +1,5 @@
 import { postgresAdapter } from '@payloadcms/db-postgres'
+import { sql } from '@payloadcms/db-postgres/drizzle'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
 import { buildConfig } from 'payload'
@@ -68,6 +69,18 @@ export default buildConfig({
       connectionString: process.env.DATABASE_URL || '',
     },
   }),
+  onInit: async (payload) => {
+    try {
+      const db = (payload.db as any).drizzle
+      if (db?.execute) {
+        await db.execute(sql`ALTER TABLE "shipments" ADD COLUMN IF NOT EXISTS "delivery_code" varchar;`)
+        await db.execute(sql`ALTER TABLE "shipments" ADD COLUMN IF NOT EXISTS "tracking_history" jsonb;`)
+        await db.execute(sql`ALTER TABLE "shipments" ADD COLUMN IF NOT EXISTS "delivered_at" timestamp(3) with time zone;`)
+      }
+    } catch (err) {
+      payload.logger.warn({ err }, 'Shipments kolon kontrolü atlandı')
+    }
+  },
   sharp,
   plugins: [],
 })
