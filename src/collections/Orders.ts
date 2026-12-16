@@ -5,6 +5,7 @@ import { integerMoney } from '../utils/money'
 import { calcDiscount, calcShipping } from '../utils/coupon'
 
 const PROVIDERS = ['iyzico', 'stripe', 'paytr', 'bank_transfer']
+const SEP = '|||'
 
 class HttpError extends Error {
   constructor(message: string, public status = 409) {
@@ -14,6 +15,39 @@ class HttpError extends Error {
 
 const readBody = async (req: any) =>
   ((typeof req.json === 'function' ? await req.json().catch(() => ({})) : req.data) || {}) as any
+
+function extractVariantImage(images: any[], options?: Record<string, any> | null): string | null {
+  const validImgs = (Array.isArray(images) ? images : []).filter(
+    (img) => typeof img === 'object' && Boolean(img?.url || img?.alt),
+  )
+  if (!validImgs.length) return null
+
+  const norm = (s: string) =>
+    s
+      .toLocaleLowerCase('tr-TR')
+      .replace(/ı/g, 'i')
+      .replace(/ğ/g, 'g')
+      .replace(/ü/g, 'u')
+      .replace(/ş/g, 's')
+      .replace(/ö/g, 'o')
+      .replace(/ç/g, 'c')
+      .trim()
+
+  const colorVal = options?.renk || options?.color || options?.Renk
+  let chosen = validImgs[0]
+  if (colorVal && typeof colorVal === 'string') {
+    const target = norm(colorVal.split(',')[0])
+    const matched = validImgs.find((img) => {
+      const cleanAlt = String(img.alt || '').split(SEP)[0]
+      return norm(cleanAlt).includes(target) || norm(String(img.filename || '')).includes(target)
+    })
+    if (matched) chosen = matched
+  }
+
+  const rawAlt = String(chosen?.alt || '')
+  const embeddedB64 = rawAlt.includes(SEP) ? rawAlt.split(SEP)[1] : ''
+  return embeddedB64 || chosen?.url || null
+}
 
 export const Orders: CollectionConfig = {
   slug: 'orders',
@@ -172,7 +206,6 @@ export const Orders: CollectionConfig = {
           }),
         ])
 
-        // Kodu eksik kalmış kargo kayıtları varsa otomatik tamamla
         for (const sh of shipmentsRes.docs as any[]) {
           if (!sh.deliveryCode && sh.status !== 'delivered' && sh.status !== 'failed') {
             const code = String(randomInt(100000, 999999))
@@ -232,6 +265,125 @@ export const Orders: CollectionConfig = {
           items: slimItems,
           refunds: refundsRes.docs,
           shipments: shipmentsRes.docs,
+        })
+      },
+    },
+
+    // ───────────────────────── TEK SİPARİŞ KALEMİ DETAYI ─────────────────────────
+    {
+      path: '/item/:itemId',
+      method: 'get',
+      handler: async (req) => {
+        if (!req.user) return Response.json({ error: 'Giriş yapmalısınız.' }, { status: 401 })
+
+        const itemId = (req.routeParams as any)?.itemId as string
+        if (!itemId) return Response.json({ error: 'Ürün kalemi ID zorunlu.' }, { status: 400 })
+
+        const itemDoc: any = await req.payload
+          .findByID({
+            collection: 'order-items',
+            id: String(itemId),
+            depth: 3,
+            overrideAccess: true,
+          })
+          .catch(() => null)
+
+        if (!itemDoc) return Response.json({ error: 'Sipariş ürünü bulunamadı.' }, { status: 404 })
+
+        const orderId = String(typeof itemDoc.order === 'object' ? itemDoc.order?.id : itemDoc.order)
+        const sellerId = String(typeof itemDoc.seller === 'object' ? itemDoc.seller?.id : itemDoc.seller)
+
+        const orderDoc: any = await req.payload
+          .findByID({
+            collection: 'orders',
+            id: orderId,
+            depth: 0,
+            overrideAccess: true,
+          })
+          .catch(() => null)
+
+        if (!orderDoc) return Response.json({ error: 'Sipariş bulunamadı.' }, { status: 404 })
+
+        const ownerId = String(
+          typeof orderDoc.customer === 'object' ? orderDoc.customer?.id : orderDoc.customer,
+        )
+        if (
+          req.user.role !== 'admin' &&
+          req.user.role !== 'support' &&
+          ownerId !== String(req.user.id)
+        ) {
+          return Response.json({ error: 'Bu siparişi görüntüleme yetkiniz yok.' }, { status: 403 })
+        }
+
+        const [shipmentsRes, refundsRes] = await Promise.all([
+          req.payload.find({
+            collection: 'shipments',
+            where: {
+              and: [{ order: { equals: orderId } }, { seller: { equals: sellerId } }],
+            },
+            limit: 1,
+            depth: 0,
+            overrideAccess: true,
+          }),
+          req.payload.find({
+            collection: 'refund-requests',
+            where: { orderItem: { equals: String(itemId) } },
+            limit: 1,
+            depth: 0,
+            overrideAccess: true,
+          }),
+        ])
+
+        const shipment: any = shipmentsRes.docs[0] ?? null
+        if (
+          shipment &&
+          !shipment.deliveryCode &&
+          shipment.status !== 'delivered' &&
+          shipment.status !== 'failed'
+        ) {
+          const code = String(randomInt(100000, 999999))
+          await req.payload.update({
+            collection: 'shipments',
+            id: shipment.id,
+            data: { deliveryCode: code } as any,
+            depth: 0,
+            overrideAccess: true,
+          })
+          shipment.deliveryCode = code
+        }
+
+        const v = typeof itemDoc.variant === 'object' && itemDoc.variant ? itemDoc.variant : null
+        const p = v && typeof v.product === 'object' && v.product ? v.product : null
+        const imageUrl = p ? extractVariantImage(p.images, v?.options) : null
+
+        return Response.json({
+          order: orderDoc,
+          shipment,
+          refund: refundsRes.docs[0] ?? null,
+          item: {
+            id: itemDoc.id,
+            order: orderId,
+            seller: sellerId,
+            quantity: itemDoc.quantity,
+            unitPrice: itemDoc.unitPrice,
+            itemStatus: itemDoc.itemStatus,
+            imageUrl,
+            variant: v
+              ? {
+                  id: v.id,
+                  sku: v.sku,
+                  price: v.price,
+                  options: v.options,
+                  product: p
+                    ? {
+                        id: p.id,
+                        name: p.name,
+                        slug: p.slug,
+                      }
+                    : null,
+                }
+              : null,
+          },
         })
       },
     },

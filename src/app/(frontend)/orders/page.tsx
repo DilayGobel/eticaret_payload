@@ -21,26 +21,11 @@ const ITEM_STATUS: Record<string, string> = {
   refunded: 'İade Edildi',
 }
 
-const REFUND_REASONS: Record<string, string> = {
-  damaged_product: 'Hasarlı ürün',
-  wrong_item: 'Yanlış ürün',
-  size_exchange: 'Beden/ürün değişimi',
-  not_as_described: 'Açıklamaya uygun değil',
-}
-
-const TRACKING_STEPS = [
-  { key: 'preparing', label: 'Hazırlanıyor' },
-  { key: 'in_transit', label: 'Kargoda' },
-  { key: 'out_for_delivery', label: 'Dağıtımda' },
-  { key: 'delivered', label: 'Teslim Edildi' },
-]
-
-function getStepIndex(shipmentStatus?: string, itemStatus?: string) {
-  if (itemStatus === 'delivered' || shipmentStatus === 'delivered') return 3
-  if (shipmentStatus === 'out_for_delivery') return 2
-  if (shipmentStatus === 'in_transit' || itemStatus === 'shipped') return 1
-  if (shipmentStatus === 'label_created' || itemStatus === 'preparing') return 0
-  return -1
+const REFUND_STATUS: Record<string, string> = {
+  pending_review: 'İnceleniyor',
+  approved: 'Onaylandı',
+  rejected: 'Reddedildi',
+  refunded: 'İade Edildi',
 }
 
 export default function OrdersPage() {
@@ -51,8 +36,6 @@ export default function OrdersPage() {
   const [shipments, setShipments] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const [reason, setReason] = useState('damaged_product')
-  const [codeInputs, setCodeInputs] = useState<Record<string, string>>({})
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -136,36 +119,43 @@ export default function OrdersPage() {
               </div>
               <div className="muted">{new Date(o.createdAt).toLocaleString('tr-TR')}</div>
 
-              {lines.map((i) => {
-                const sellerId = String(typeof i.seller === 'object' ? i.seller.id : i.seller)
-                const sh = shipments.find(
-                  (s) => String(s.seller) === sellerId && String(s.order) === String(o.id),
-                )
-                const rf = refunds.find((r) => String(r.orderItem) === String(i.id))
-                const stepIdx = getStepIndex(sh?.status, i.itemStatus)
-                const isCancelledOrRefunded = ['cancelled', 'refunded'].includes(i.itemStatus)
-                const isDelivered = i.itemStatus === 'delivered' || sh?.status === 'delivered'
-                const simKey = sh ? String(sh.id) : `${o.id}-${i.id}`
-                const enteredCode = codeInputs[simKey] ?? ''
-                const history = Array.isArray(sh?.trackingHistory) ? sh.trackingHistory : []
+              <div className="stack" style={{ gap: 8 }}>
+                {lines.map((i) => {
+                  const sellerId = String(typeof i.seller === 'object' ? i.seller.id : i.seller)
+                  const sh = shipments.find(
+                    (s) => String(s.seller) === sellerId && String(s.order) === String(o.id),
+                  )
+                  const rf = refunds.find((r) => String(r.orderItem) === String(i.id))
+                  const optionText = i.variant?.options
+                    ? Object.entries(i.variant.options)
+                        .map(([k, val]) => `${k.charAt(0).toUpperCase() + k.slice(1)}: ${String(val).split(',')[0].trim()}`)
+                        .join(' / ')
+                    : ''
 
-                return (
-                  <div
-                    key={i.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      color: '#0f172a',
-                      display: 'grid',
-                      gap: 10,
-                    }}
-                  >
-                    <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  return (
+                    <Link
+                      key={i.id}
+                      href={`/orders/${i.id}`}
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: 10,
+                        border: '1px solid #e2e8f0',
+                        background: '#ffffff',
+                        color: '#0f172a',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        textDecoration: 'none',
+                      }}
+                    >
                       <div>
-                        <strong>{i.variant?.product?.name ?? 'Ürün'}</strong> × {i.quantity}
-                        <div className="muted" style={{ fontSize: 13 }}>
+                        <div>
+                          <strong>{i.variant?.product?.name ?? 'Ürün'}</strong>
+                          {optionText && <span className="muted"> ({optionText})</span>} × {i.quantity}
+                        </div>
+                        <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
                           {formatTRY(i.unitPrice)} ·{' '}
                           <span className="tag">{ITEM_STATUS[i.itemStatus] ?? i.itemStatus}</span>
                           {sh?.carrier && sh?.trackingNumber && (
@@ -174,171 +164,22 @@ export default function OrdersPage() {
                               · <strong>{sh.carrier}</strong> #{sh.trackingNumber}
                             </>
                           )}
+                          {rf && (
+                            <>
+                              {' '}
+                              · <span className="tag">İade: {REFUND_STATUS[rf.status] ?? rf.status}</span>
+                            </>
+                          )}
                         </div>
                       </div>
 
-                      {rf ? (
-                        <span className="tag">İade: {rf.status}</span>
-                      ) : (
-                        isDelivered && (
-                          <div className="row" style={{ gap: 6 }}>
-                            <select value={reason} onChange={(e) => setReason(e.target.value)}>
-                              {Object.entries(REFUND_REASONS).map(([k, v]) => (
-                                <option key={k} value={k}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={busyKey === `rf-${i.id}`}
-                              onClick={() =>
-                                act(
-                                  `rf-${i.id}`,
-                                  () =>
-                                    api('/refund-requests', {
-                                      method: 'POST',
-                                      body: JSON.stringify({ orderItem: i.id, reason }),
-                                    }),
-                                  'İade talebin alındı.',
-                                )
-                              }
-                            >
-                              {busyKey === `rf-${i.id}` ? 'Gönderiliyor…' : 'İade Talep Et'}
-                            </button>
-                          </div>
-                        )
-                      )}
-                    </div>
-
-                    {!isCancelledOrRefunded && o.status !== 'pending_payment' && (
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(4, 1fr)',
-                          gap: 6,
-                          paddingTop: 4,
-                        }}
-                      >
-                        {TRACKING_STEPS.map((st, idx) => {
-                          const done = idx <= stepIdx
-                          return (
-                            <div key={st.key} style={{ display: 'grid', gap: 4 }}>
-                              <div
-                                style={{
-                                  height: 6,
-                                  borderRadius: 999,
-                                  background: done ? '#ea580c' : '#e2e8f0',
-                                }}
-                              />
-                              <span
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: done ? 600 : 400,
-                                  color: done ? '#0f172a' : '#64748b',
-                                }}
-                              >
-                                {idx + 1}. {st.label}
-                              </span>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-
-                    {/* Sadece Kargo Teslim Alma Kodu ve Giriş Alanı */}
-                    {sh?.deliveryCode &&
-                      !isDelivered &&
-                      !isCancelledOrRefunded &&
-                      o.status !== 'pending_payment' && (
-                        <div
-                          style={{
-                            padding: '10px 12px',
-                            borderRadius: 8,
-                            background: '#fff7ed',
-                            border: '1px solid #fed7aa',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            flexWrap: 'wrap',
-                            gap: 10,
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 13, fontWeight: 600, color: '#9a3412' }}>
-                              Kargo Teslim Kodu:
-                            </span>
-                            <span
-                              style={{
-                                fontFamily: 'monospace',
-                                fontSize: 17,
-                                fontWeight: 800,
-                                letterSpacing: 3,
-                                padding: '3px 10px',
-                                borderRadius: 6,
-                                background: '#ffffff',
-                                border: '1px solid #fdba74',
-                                color: '#ea580c',
-                              }}
-                            >
-                              {sh.deliveryCode}
-                            </span>
-                          </div>
-
-                          <div className="row" style={{ gap: 6, alignItems: 'center' }}>
-                            <input
-                              placeholder="Teslim kodu"
-                              maxLength={6}
-                              value={enteredCode}
-                              onChange={(e) =>
-                                setCodeInputs((prev) => ({
-                                  ...prev,
-                                  [simKey]: e.target.value.replace(/\D/g, ''),
-                                }))
-                              }
-                              style={{ width: 130 }}
-                            />
-                            <button
-                              type="button"
-                              disabled={busyKey === `${simKey}-deliver` || enteredCode.length < 6}
-                              onClick={() =>
-                                act(
-                                  `${simKey}-deliver`,
-                                  () =>
-                                    api('/shipments/simulate', {
-                                      method: 'POST',
-                                      body: JSON.stringify({
-                                        shipmentId: sh.id,
-                                        action: 'deliver',
-                                        deliveryCode: enteredCode,
-                                      }),
-                                    }),
-                                  'Teslimat kodu doğrulandı, ürün teslim alındı.',
-                                )
-                              }
-                            >
-                              {busyKey === `${simKey}-deliver` ? 'Doğrulanıyor…' : 'Teslim Al'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                    {history.length > 0 && (
-                      <div style={{ fontSize: 12, color: '#475569', display: 'grid', gap: 3 }}>
-                        {history.map((h: any, hIdx: number) => (
-                          <div key={hIdx}>
-                            • <strong>{h.label}</strong>{' '}
-                            <span className="muted">
-                              ({new Date(h.timestamp).toLocaleString('tr-TR')})
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+                      <span style={{ fontSize: 13, fontWeight: 600, color: '#ea580c' }}>
+                        Ayrıntılar & Kargo Takibi →
+                      </span>
+                    </Link>
+                  )
+                })}
+              </div>
 
               {o.status === 'pending_payment' && (
                 <div className="row" style={{ gap: 8 }}>
@@ -353,7 +194,7 @@ export default function OrdersPage() {
                             method: 'POST',
                             body: JSON.stringify({ orderId: o.id }),
                           }),
-                        'Ödeme onaylandı!',
+                        'Ödeme onaylandı! Ürün ayrıntılarından kargo sürecini takip edebilirsiniz.',
                       )
                     }
                   >
