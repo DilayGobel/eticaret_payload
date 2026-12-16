@@ -205,7 +205,7 @@ export default function OrdersPage() {
                                 )
                               }
                             >
-                              İade Talep Et
+                              {busyKey === `rf-${i.id}` ? 'Gönderiliyor…' : 'İade Talep Et'}
                             </button>
                           </div>
                         )
@@ -247,86 +247,82 @@ export default function OrdersPage() {
                       </div>
                     )}
 
-                    {sh?.deliveryCode && !isDelivered && !isCancelledOrRefunded && (
-                      <div
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: 8,
-                          background: '#fff7ed',
-                          border: '1px dashed #fb923c',
-                          display: 'grid',
-                          gap: 8,
-                        }}
-                      >
+                    {/* Sadece Kargo Teslim Alma Kodu ve Giriş Alanı */}
+                    {sh?.deliveryCode &&
+                      !isDelivered &&
+                      !isCancelledOrRefunded &&
+                      o.status !== 'pending_payment' && (
                         <div
                           style={{
+                            padding: '10px 12px',
+                            borderRadius: 8,
+                            background: '#fff7ed',
+                            border: '1px solid #fed7aa',
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
                             flexWrap: 'wrap',
-                            gap: 8,
+                            gap: 10,
                           }}
                         >
-                          <div style={{ fontSize: 13 }}>
-                            <strong>Teslimat Doğrulama Kodu:</strong>{' '}
-                            <span style={{ color: '#9a3412' }}>
-                              Kurye teslimat sırasında bu 6 haneli kodu isteyecektir.
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 13, fontWeight: 600, color: '#9a3412' }}>
+                              Kargo Teslim Kodu:
+                            </span>
+                            <span
+                              style={{
+                                fontFamily: 'monospace',
+                                fontSize: 17,
+                                fontWeight: 800,
+                                letterSpacing: 3,
+                                padding: '3px 10px',
+                                borderRadius: 6,
+                                background: '#ffffff',
+                                border: '1px solid #fdba74',
+                                color: '#ea580c',
+                              }}
+                            >
+                              {sh.deliveryCode}
                             </span>
                           </div>
-                          <span
-                            style={{
-                              fontFamily: 'monospace',
-                              fontSize: 18,
-                              fontWeight: 800,
-                              letterSpacing: 3,
-                              padding: '4px 12px',
-                              borderRadius: 6,
-                              background: '#ffffff',
-                              border: '1px solid #fdba74',
-                              color: '#ea580c',
-                            }}
-                          >
-                            {sh.deliveryCode}
-                          </span>
-                        </div>
 
-                        <div className="row" style={{ flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                          <input
-                            placeholder="6 haneli teslimat kodu"
-                            maxLength={6}
-                            value={enteredCode}
-                            onChange={(e) =>
-                              setCodeInputs((prev) => ({
-                                ...prev,
-                                [simKey]: e.target.value.replace(/\D/g, ''),
-                              }))
-                            }
-                            style={{ width: 180 }}
-                          />
-                          <button
-                            type="button"
-                            disabled={busyKey === `${simKey}-deliver` || enteredCode.length < 6}
-                            onClick={() =>
-                              act(
-                                `${simKey}-deliver`,
-                                () =>
-                                  api('/shipments/simulate', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                      shipmentId: sh.id,
-                                      action: 'deliver',
-                                      deliveryCode: enteredCode,
+                          <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                            <input
+                              placeholder="Teslim kodu"
+                              maxLength={6}
+                              value={enteredCode}
+                              onChange={(e) =>
+                                setCodeInputs((prev) => ({
+                                  ...prev,
+                                  [simKey]: e.target.value.replace(/\D/g, ''),
+                                }))
+                              }
+                              style={{ width: 130 }}
+                            />
+                            <button
+                              type="button"
+                              disabled={busyKey === `${simKey}-deliver` || enteredCode.length < 6}
+                              onClick={() =>
+                                act(
+                                  `${simKey}-deliver`,
+                                  () =>
+                                    api('/shipments/simulate', {
+                                      method: 'POST',
+                                      body: JSON.stringify({
+                                        shipmentId: sh.id,
+                                        action: 'deliver',
+                                        deliveryCode: enteredCode,
+                                      }),
                                     }),
-                                  }),
-                                'Teslimat kodu doğrulandı! Ürün teslim edildi.',
-                              )
-                            }
-                          >
-                            Kodu Girip Teslim Al
-                          </button>
+                                  'Teslimat kodu doğrulandı, ürün teslim alındı.',
+                                )
+                              }
+                            >
+                              {busyKey === `${simKey}-deliver` ? 'Doğrulanıyor…' : 'Teslim Al'}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
                     {history.length > 0 && (
                       <div style={{ fontSize: 12, color: '#475569', display: 'grid', gap: 3 }}>
@@ -357,11 +353,11 @@ export default function OrdersPage() {
                             method: 'POST',
                             body: JSON.stringify({ orderId: o.id }),
                           }),
-                        'Ödeme onaylandı! Satıcı kargoladığında buradan takip edebilirsiniz.',
+                        'Ödeme onaylandı!',
                       )
                     }
                   >
-                    Ödemeyi Tamamla (Test)
+                    {busyKey === `pay-${o.id}` ? 'Onaylanıyor…' : 'Ödemeyi Tamamla (Test)'}
                   </button>
                   <button
                     type="button"
@@ -376,7 +372,7 @@ export default function OrdersPage() {
                       )
                     }
                   >
-                    İptal Et
+                    {busyKey === `cancel-${o.id}` ? 'İptal ediliyor…' : 'İptal Et'}
                   </button>
                 </div>
               )}

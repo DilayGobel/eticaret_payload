@@ -172,6 +172,21 @@ export const Orders: CollectionConfig = {
           }),
         ])
 
+        // Kodu eksik kalmış kargo kayıtları varsa otomatik tamamla
+        for (const sh of shipmentsRes.docs as any[]) {
+          if (!sh.deliveryCode && sh.status !== 'delivered' && sh.status !== 'failed') {
+            const code = String(randomInt(100000, 999999))
+            await req.payload.update({
+              collection: 'shipments',
+              id: sh.id,
+              data: { deliveryCode: code } as any,
+              depth: 0,
+              overrideAccess: true,
+            })
+            sh.deliveryCode = code
+          }
+        }
+
         const itemIds = itemsRes.docs.map((i) => String(i.id))
         const refundsRes =
           itemIds.length > 0
@@ -184,7 +199,6 @@ export const Orders: CollectionConfig = {
               })
             : { docs: [] }
 
-        // Base64 görselleri ve ağır alt ilişkileri ayıklayarak yalnızca gerekli alanları döndür
         const slimItems = itemsRes.docs.map((it: any) => {
           const v = typeof it.variant === 'object' && it.variant ? it.variant : null
           const p = v && typeof v.product === 'object' && v.product ? v.product : null
