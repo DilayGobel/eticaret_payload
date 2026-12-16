@@ -45,7 +45,6 @@ export const Orders: CollectionConfig = {
             overrideAccess: true,
           })
 
-          // Kargo kaydı yoksa satıcı bazında otomatik oluştur
           const existingShipments = await req.payload.find({
             collection: 'shipments',
             where: { order: { equals: doc.id } },
@@ -79,7 +78,7 @@ export const Orders: CollectionConfig = {
                   shippingAddress: doc.shippingAddress,
                   status: doc.status === 'completed' ? 'delivered' : 'label_created',
                   deliveryCode: String(randomInt(100000, 999999)),
-                },
+                } as any,
                 depth: 0,
                 overrideAccess: true,
               })
@@ -133,6 +132,127 @@ export const Orders: CollectionConfig = {
     ],
   },
   endpoints: [
+    // ───────────────────────── ÖDEME ONAYLA (TEST / SİMÜLASYON) ─────────────────────────
+    {
+      path: '/confirm-payment',
+      method: 'post',
+      handler: async (req) => {
+        if (!req.user) return Response.json({ error: 'Giriş yapmalısınız.' }, { status: 401 })
+
+        const { orderId } = await readBody(req)
+        if (!orderId) return Response.json({ error: 'orderId zorunlu.' }, { status: 400 })
+
+        const order = await req.payload
+          .findByID({
+            collection: 'orders',
+            id: String(orderId),
+            depth: 0,
+            overrideAccess: true,
+          })
+          .catch(() => null)
+
+        if (!order) return Response.json({ error: 'Sipariş bulunamadı.' }, { status: 404 })
+
+        const ownerId = typeof order.customer === 'object' ? order.customer.id : order.customer
+        if (
+          req.user.role !== 'admin' &&
+          req.user.role !== 'support' &&
+          String(ownerId) !== String(req.user.id)
+        ) {
+          return Response.json({ error: 'Bu sipariş size ait değil.' }, { status: 403 })
+        }
+
+        if (order.status === 'cancelled') {
+          return Response.json({ error: 'İptal edilmiş sipariş ödenemez.' }, { status: 400 })
+        }
+
+        // Ödeme kaydını "success" yap
+        const payments = await req.payload.find({
+          collection: 'payments',
+          where: { order: { equals: String(orderId) } },
+          pagination: false,
+          depth: 0,
+          overrideAccess: true,
+        })
+        for (const p of payments.docs) {
+          if (p.status !== 'success') {
+            await req.payload.update({
+              collection: 'payments',
+              id: p.id,
+              data: { status: 'success' },
+              depth: 0,
+              overrideAccess: true,
+            })
+          }
+        }
+
+        // Siparişi "paid" yap (afterChange hook'u kargo + teslimat kodunu da oluşturur)
+        if (order.status === 'pending_payment') {
+          await req.payload.update({
+            collection: 'orders',
+            id: String(orderId),
+            data: { status: 'paid' },
+            depth: 0,
+            overrideAccess: true,
+          })
+        } else {
+          const existingShipments = await req.payload.find({
+            collection: 'shipments',
+            where: { order: { equals: String(orderId) } },
+            limit: 1,
+            depth: 0,
+            overrideAccess: true,
+          })
+          const orderItems = await req.payload.find({
+            collection: 'order-items',
+            where: { order: { equals: String(orderId) } },
+            pagination: false,
+            depth: 0,
+            overrideAccess: true,
+          })
+
+          if (existingShipments.docs.length === 0) {
+            const sellerIds = [
+              ...new Set(
+                orderItems.docs.map((i: any) =>
+                  String(typeof i.seller === 'object' ? i.seller.id : i.seller),
+                ),
+              ),
+            ]
+            for (const sellerId of sellerIds) {
+              await req.payload.create({
+                collection: 'shipments',
+                data: {
+                  order: String(orderId),
+                  seller: sellerId,
+                  orderNumber: order.orderNumber,
+                  shippingAddress: order.shippingAddress,
+                  status: 'label_created',
+                  deliveryCode: String(randomInt(100000, 999999)),
+                } as any,
+                depth: 0,
+                overrideAccess: true,
+              })
+            }
+          }
+
+          for (const item of orderItems.docs) {
+            if (item.itemStatus === 'pending') {
+              await req.payload.update({
+                collection: 'order-items',
+                id: item.id,
+                data: { itemStatus: 'preparing' },
+                depth: 0,
+                overrideAccess: true,
+              })
+            }
+          }
+        }
+
+        return Response.json({ ok: true })
+      },
+    },
+
     // ───────────────────────── SİPARİŞ VER ─────────────────────────
     {
       path: '/place-from-cart',

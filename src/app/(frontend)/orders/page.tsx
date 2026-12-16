@@ -160,7 +160,6 @@ export default function OrdersPage() {
                       gap: 10,
                     }}
                   >
-                    {/* Ürün Başlık ve Durumu */}
                     <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>
                       <div>
                         <strong>{i.variant?.product?.name ?? 'Ürün'}</strong> × {i.quantity}
@@ -211,7 +210,6 @@ export default function OrdersPage() {
                       )}
                     </div>
 
-                    {/* 4 Adımlı Kargo Takip Çizelgesi */}
                     {!isCancelledOrRefunded && o.status !== 'pending_payment' && (
                       <div
                         style={{
@@ -247,7 +245,6 @@ export default function OrdersPage() {
                       </div>
                     )}
 
-                    {/* Teslimat Kodu (OTP) Kartı */}
                     {sh?.deliveryCode && !isDelivered && !isCancelledOrRefunded && (
                       <div
                         style={{
@@ -286,7 +283,6 @@ export default function OrdersPage() {
                       </div>
                     )}
 
-                    {/* Kargo Hareket Geçmişi */}
                     {history.length > 0 && (
                       <div style={{ fontSize: 12, color: '#475569', display: 'grid', gap: 3 }}>
                         {history.map((h: any, hIdx: number) => (
@@ -300,7 +296,6 @@ export default function OrdersPage() {
                       </div>
                     )}
 
-                    {/* Kargo & Teslimat Süreci Simülasyon Paneli */}
                     {!isDelivered && !isCancelledOrRefunded && o.status !== 'pending_payment' && (
                       <div
                         style={{
@@ -437,6 +432,43 @@ export default function OrdersPage() {
                   </div>
                 )
               })}
+
+              {o.status === 'pending_payment' && (
+                <div className="row" style={{ gap: 8 }}>
+                  <button
+                    type="button"
+                    disabled={busyKey === `pay-${o.id}`}
+                    onClick={() =>
+                      act(
+                        `pay-${o.id}`,
+                        () =>
+                          api('/orders/confirm-payment', {
+                            method: 'POST',
+                            body: JSON.stringify({ orderId: o.id }),
+                          }),
+                        'Ödeme onaylandı! Kargo takip ve teslimat kodu hazır.',
+                      )
+                    }
+                  >
+                    Ödemeyi Tamamla (Test)
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busyKey === `cancel-${o.id}`}
+                    onClick={() =>
+                      confirm('Sipariş iptal edilsin mi?') &&
+                      act(
+                        `cancel-${o.id}`,
+                        () => api(`/orders/${o.id}/cancel`, { method: 'POST' }),
+                        'Sipariş iptal edildi.',
+                      )
+                    }
+                  >
+                    İptal Et
+                  </button>
+                </div>
+              )}
             </div>
           )
         })}
