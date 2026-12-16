@@ -14,21 +14,34 @@ export const hasGuestToken = () => Boolean(localStorage.getItem(GUEST_KEY))
 export const clearGuestToken = () => localStorage.removeItem(GUEST_KEY)
 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch('/api' + path, {
-    cache: 'no-store',
-    credentials: 'include',
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-guest-token': getGuestToken(),
-      ...(init.headers || {}),
-    },
-  })
-  const data = await res.json().catch(() => null)
-  if (!res.ok) {
-    throw new Error(data?.error || data?.errors?.[0]?.message || 'İstek başarısız oldu.')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+
+  try {
+    const res = await fetch('/api' + path, {
+      cache: 'no-store',
+      credentials: 'include',
+      signal: init.signal ?? controller.signal,
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-guest-token': getGuestToken(),
+        ...(init.headers || {}),
+      },
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) {
+      throw new Error(data?.error || data?.errors?.[0]?.message || 'İstek başarısız oldu.')
+    }
+    return data as T
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Sunucu yanıt vermedi (zaman aşımı). Lütfen tekrar deneyin.')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
   }
-  return data as T
 }
 
 export const notifyCartChanged = () => window.dispatchEvent(new Event('cart-changed'))

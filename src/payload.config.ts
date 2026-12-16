@@ -67,18 +67,31 @@ export default buildConfig({
     idType: 'uuid',
     pool: {
       connectionString: process.env.DATABASE_URL || '',
+      max: 5,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 10000,
     },
   }),
   onInit: async (payload) => {
     try {
       const db = (payload.db as any).drizzle
-      if (db?.execute) {
-        await db.execute(sql`ALTER TABLE "shipments" ADD COLUMN IF NOT EXISTS "delivery_code" varchar;`)
-        await db.execute(sql`ALTER TABLE "shipments" ADD COLUMN IF NOT EXISTS "tracking_history" jsonb;`)
-        await db.execute(sql`ALTER TABLE "shipments" ADD COLUMN IF NOT EXISTS "delivered_at" timestamp(3) with time zone;`)
+      if (db) {
+        const check = await db.execute(sql`
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'shipments' AND column_name = 'delivery_code'
+          LIMIT 1;
+        `)
+        if (!check?.rows?.length) {
+          await db.execute(sql`
+            ALTER TABLE "shipments"
+              ADD COLUMN IF NOT EXISTS "delivery_code" varchar,
+              ADD COLUMN IF NOT EXISTS "tracking_history" jsonb,
+              ADD COLUMN IF NOT EXISTS "delivered_at" timestamp(3) with time zone;
+          `)
+        }
       }
     } catch (err) {
-      payload.logger.warn({ err }, 'Shipments kolon kontrolü atlandı')
+      payload.logger.error({ err, msg: 'Shipments kolon kontrolü hatası' })
     }
   },
   sharp,
