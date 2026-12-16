@@ -21,13 +21,18 @@ const readAccess: Access = async ({ req }) => {
   if (req.user?.role === 'admin' || req.user?.role === 'support') return true
 
   if (req.user?.role === 'seller') {
-    const sellerId = await getOwnSellerId(req)
-    if (!sellerId) return false
+    const [sellerId, orderIds] = await Promise.all([
+      getOwnSellerId(req),
+      getOwnOrderIds(req),
+    ])
 
-    const query: Where = {
-      seller: { equals: sellerId },
-    }
-    return query
+    const conditions: Where[] = []
+    if (sellerId) conditions.push({ seller: { equals: sellerId } })
+    if (orderIds && orderIds.length > 0) conditions.push({ order: { in: orderIds } })
+
+    if (conditions.length === 0) return false
+    if (conditions.length === 1) return conditions[0]
+    return { or: conditions } as Where
   }
 
   if (req.user?.role === 'customer') {
@@ -111,9 +116,10 @@ export const Shipments: CollectionConfig = {
           if (
             data.status === 'delivered' &&
             originalDoc?.status !== 'delivered' &&
-            req.user?.role === 'seller'
+            req.user?.role === 'seller' &&
+            !(req.context as any)?.codeVerified
           ) {
-            throw new Error('Teslimat onayı yalnızca müşteri tarafından teslimat kodu girilerek tamamlanabilir.')
+            throw new Error('Teslimat onayı yalnızca sipariş sahibi tarafından teslimat kodu girilerek tamamlanabilir.')
           }
 
           if (data.status && data.status !== originalDoc?.status) {
@@ -235,16 +241,12 @@ export const Shipments: CollectionConfig = {
           return Response.json({ error: 'action parametresi zorunlu.' }, { status: 400 })
         }
 
-        if (req.user.role === 'customer' && action !== 'deliver') {
+        const isStaff = req.user.role === 'admin' || req.user.role === 'support'
+
+        // Kargo süreci adımları (hazırlama / kargoya verme / dağıtım) sadece satıcı veya yetkili personel içindir
+        if (!isStaff && action !== 'deliver' && req.user.role !== 'seller') {
           return Response.json(
             { error: 'Kargo süreci güncellemeleri yalnızca satıcı tarafından yapılabilir.' },
-            { status: 403 },
-          )
-        }
-
-        if (req.user.role === 'seller' && action === 'deliver') {
-          return Response.json(
-            { error: 'Teslim alma işlemi yalnızca müşteri hesabından yapılabilir.' },
             { status: 403 },
           )
         }
@@ -321,24 +323,25 @@ export const Shipments: CollectionConfig = {
           return Response.json({ error: 'orderId veya shipmentId zorunlu.' }, { status: 400 })
         }
 
+        // İşlem bazlı sahiplik kontrolü:
+        // - deliver: siparişin alıcısı (customer veya seller olabilir)
+        // - diğer adımlar: kargonun mağaza sahibi (seller)
         for (const sh of targetShipments) {
+          if (isStaff) continue
+
           const shOrderId = String(typeof sh.order === 'object' ? sh.order.id : sh.order)
           const shSellerId = String(typeof sh.seller === 'object' ? sh.seller.id : sh.seller)
 
-          if (req.user.role === 'admin' || req.user.role === 'support') continue
-
-          if (req.user.role === 'seller') {
-            const ownSeller = await getOwnSellerId(req)
-            if (!ownSeller || String(ownSeller) !== shSellerId) {
-              return Response.json({ error: 'Bu kargo size ait değil.' }, { status: 403 })
-            }
-          } else if (req.user.role === 'customer') {
+          if (action === 'deliver') {
             const ownOrders = await getOwnOrderIds(req)
             if (!ownOrders.includes(shOrderId)) {
               return Response.json({ error: 'Bu sipariş size ait değil.' }, { status: 403 })
             }
           } else {
-            return Response.json({ error: 'Yetkisiz işlem.' }, { status: 403 })
+            const ownSeller = await getOwnSellerId(req)
+            if (!ownSeller || String(ownSeller) !== shSellerId) {
+              return Response.json({ error: 'Bu kargo mağazanıza ait değil.' }, { status: 403 })
+            }
           }
         }
 
@@ -461,10 +464,9 @@ export const Shipments: CollectionConfig = {
       type: 'text',
       admin: {
         readOnly: true,
-        description: 'Teslimat sırasında kuryeye verilen 6 haneli doğrulama kodu.',
+        description: 'Teslimat sırasında girilen 6 haneli doğrulama kodu.',
       },
       access: {
-        read: ({ req }) => req.user?.role !== 'seller',
         update: ({ req }) => Boolean(req.user?.role === 'admin'),
       },
     },
