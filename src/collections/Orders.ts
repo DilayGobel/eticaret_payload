@@ -166,105 +166,130 @@ export const Orders: CollectionConfig = {
     ],
   },
   endpoints: [
-    // ───────────────────────── HIZLI SİPARİŞ LİSTESİ (TEK İSTEK) ─────────────────────────
+    
+    // ───────────────────────── HIZLI SİPARİŞ LİSTESİ (TEK İSTEK - DRIZZLE) ─────────────────────────
     {
       path: '/my-list',
       method: 'get',
       handler: async (req) => {
         if (!req.user) return Response.json({ error: 'Giriş yapmalısınız.' }, { status: 401 })
 
-        const ordersRes = await req.payload.find({
-          collection: 'orders',
-          where: { customer: { equals: req.user.id } },
-          sort: '-createdAt',
-          depth: 0,
-          limit: 50,
-          overrideAccess: true,
-        })
+        const db = (req.payload.db as any).drizzle
+        const t = (req.payload.db as any).tables
 
-        const orders = ordersRes.docs
-        if (orders.length === 0) {
+        const inList = (col: any, ids: string[]) =>
+          sql`${col} IN (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )})`
+
+        const orders = await db
+          .select({
+            id: t.orders.id,
+            orderNumber: t.orders.orderNumber,
+            status: t.orders.status,
+            finalAmount: t.orders.finalAmount,
+            createdAt: t.orders.createdAt,
+          })
+          .from(t.orders)
+          .where(eq(t.orders.customer, req.user.id))
+          .orderBy(sql`${t.orders.createdAt} DESC`)
+          .limit(50)
+
+        if (!orders || orders.length === 0) {
           return Response.json({ orders: [], items: [], refunds: [], shipments: [] })
         }
 
-        const orderIds = orders.map((o) => String(o.id))
+        const orderIds = orders.map((o: any) => String(o.id))
 
-        const [itemsRes, shipmentsRes] = await Promise.all([
-          req.payload.find({
-            collection: 'order-items',
-            where: { order: { in: orderIds } },
-            depth: 2,
-            limit: 500,
-            overrideAccess: true,
-          }),
-          req.payload.find({
-            collection: 'shipments',
-            where: { order: { in: orderIds } },
-            depth: 0,
-            limit: 200,
-            overrideAccess: true,
-          }),
+        const [rawItems, shipments] = await Promise.all([
+          db
+            .select({
+              id: t.order_items.id,
+              order: t.order_items.order,
+              seller: t.order_items.seller,
+              quantity: t.order_items.quantity,
+              unitPrice: t.order_items.unitPrice,
+              itemStatus: t.order_items.itemStatus,
+              variantId: t.product_variants.id,
+              variantSku: t.product_variants.sku,
+              variantPrice: t.product_variants.price,
+              variantOptions: t.product_variants.options,
+              productId: t.products.id,
+              productName: t.products.name,
+              productSlug: t.products.slug,
+            })
+            .from(t.order_items)
+            .leftJoin(t.product_variants, eq(t.order_items.variant, t.product_variants.id))
+            .leftJoin(t.products, eq(t.product_variants.product, t.products.id))
+            .where(inList(t.order_items.order, orderIds)),
+          db
+            .select({
+              id: t.shipments.id,
+              order: t.shipments.order,
+              seller: t.shipments.seller,
+              carrier: t.shipments.carrier,
+              trackingNumber: t.shipments.trackingNumber,
+              deliveryCode: t.shipments.deliveryCode,
+              status: t.shipments.status,
+            })
+            .from(t.shipments)
+            .where(inList(t.shipments.order, orderIds)),
         ])
 
-        for (const sh of shipmentsRes.docs as any[]) {
+        for (const sh of shipments) {
           if (!sh.deliveryCode && sh.status !== 'delivered' && sh.status !== 'failed') {
             const code = String(randomInt(100000, 999999))
-            await req.payload.update({
-              collection: 'shipments',
-              id: sh.id,
-              data: { deliveryCode: code } as any,
-              depth: 0,
-              overrideAccess: true,
-            })
+            await db
+              .update(t.shipments)
+              .set({ deliveryCode: code })
+              .where(eq(t.shipments.id, sh.id))
             sh.deliveryCode = code
           }
         }
 
-        const itemIds = itemsRes.docs.map((i) => String(i.id))
-        const refundsRes =
+        const itemIds = rawItems.map((i: any) => String(i.id))
+        const refunds =
           itemIds.length > 0
-            ? await req.payload.find({
-                collection: 'refund-requests',
-                where: { orderItem: { in: itemIds } },
-                depth: 0,
-                limit: 200,
-                overrideAccess: true,
-              })
-            : { docs: [] }
+            ? await db
+                .select({
+                  id: t.refund_requests.id,
+                  orderItem: t.refund_requests.orderItem,
+                  status: t.refund_requests.status,
+                })
+                .from(t.refund_requests)
+                .where(inList(t.refund_requests.orderItem, itemIds))
+            : []
 
-        const slimItems = itemsRes.docs.map((it: any) => {
-          const v = typeof it.variant === 'object' && it.variant ? it.variant : null
-          const p = v && typeof v.product === 'object' && v.product ? v.product : null
-          return {
-            id: it.id,
-            order: typeof it.order === 'object' ? it.order?.id : it.order,
-            seller: typeof it.seller === 'object' ? it.seller?.id : it.seller,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-            itemStatus: it.itemStatus,
-            variant: v
-              ? {
-                  id: v.id,
-                  sku: v.sku,
-                  price: v.price,
-                  options: v.options,
-                  product: p
-                    ? {
-                        id: p.id,
-                        name: p.name,
-                        slug: p.slug,
-                      }
-                    : null,
-                }
-              : null,
-          }
-        })
+        const items = rawItems.map((it: any) => ({
+          id: it.id,
+          order: it.order,
+          seller: it.seller,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          itemStatus: it.itemStatus,
+          variant: it.variantId
+            ? {
+                id: it.variantId,
+                sku: it.variantSku,
+                price: it.variantPrice,
+                options: it.variantOptions,
+                product: it.productId
+                  ? {
+                      id: it.productId,
+                      name: it.productName,
+                      slug: it.productSlug,
+                    }
+                  : null,
+              }
+            : null,
+        }))
 
         return Response.json({
           orders,
-          items: slimItems,
-          refunds: refundsRes.docs,
-          shipments: shipmentsRes.docs,
+          items,
+          refunds,
+          shipments,
         })
       },
     },

@@ -15,7 +15,7 @@ export const clearGuestToken = () => localStorage.removeItem(GUEST_KEY)
 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 15000)
+  const timer = setTimeout(() => controller.abort(), 30000)
 
   try {
     const res = await fetch('/api' + path, {

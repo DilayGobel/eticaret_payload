@@ -35,16 +35,20 @@ export default function OrdersPage() {
   const [refunds, setRefunds] = useState<any[]>([])
   const [shipments, setShipments] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const load = useCallback(async () => {
+    setLoadError('')
     try {
       const data = await api('/orders/my-list')
       setOrders(data.orders || [])
       setItems(data.items || [])
       setRefunds(data.refunds || [])
       setShipments(data.shipments || [])
+    } catch (e: any) {
+      setLoadError(e.message || 'Siparişler yüklenemedi.')
     } finally {
       setLoading(false)
     }
@@ -100,7 +104,24 @@ export default function OrdersPage() {
         </div>
       )}
 
-      {orders.length === 0 && <p className="muted">Henüz siparişin yok.</p>}
+      {loadError ? (
+        <div className="panel stack" style={{ gap: 10 }}>
+          <p className="error" style={{ margin: 0 }}>{loadError}</p>
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true)
+                load()
+              }}
+            >
+              Tekrar Dene
+            </button>
+          </div>
+        </div>
+      ) : (
+        orders.length === 0 && <p className="muted">Henüz siparişin yok.</p>
+      )}
 
       <div className="stack">
         {orders.map((o) => {
