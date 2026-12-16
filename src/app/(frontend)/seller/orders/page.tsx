@@ -7,11 +7,21 @@ import { formatTRY } from '@/lib/money'
 
 const SHIP_STATUS: Record<string, string> = {
   label_created: 'Kargolanacak',
-  in_transit: 'Yolda',
+  in_transit: 'Kargoda (Yolda)',
   out_for_delivery: 'Dağıtımda',
   delivered: 'Teslim Edildi',
   failed: 'Başarısız',
 }
+
+const CARRIER_SUGGESTIONS = [
+  'Yurtiçi Kargo',
+  'Aras Kargo',
+  'MNG Kargo',
+  'Hepsijet',
+  'Trendyol Express',
+  'PTT Kargo',
+]
+
 const idOf = (x: any) => String(typeof x === 'object' && x ? x.id : x)
 
 export default function SellerOrders() {
@@ -20,7 +30,8 @@ export default function SellerOrders() {
   const [items, setItems] = useState<any[]>([])
   const [edit, setEdit] = useState<Record<string, { carrier: string; trackingNumber: string }>>({})
   const [deliveryCodes, setDeliveryCodes] = useState<Record<string, string>>({})
-  const [msg, setMsg] = useState('')
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const [sh, it] = await Promise.all([
@@ -42,71 +53,112 @@ export default function SellerOrders() {
     load()
   }, [load])
 
-  const run = async (fn: () => Promise<any>, ok: string) => {
-    setMsg('')
+  const run = async (key: string, fn: () => Promise<any>, ok: string) => {
+    setMsg(null)
+    setBusyId(key)
     try {
       await fn()
-      setMsg(ok)
+      setMsg({ ok: true, text: ok })
       await load()
     } catch (e: any) {
-      setMsg(e.message)
+      setMsg({ ok: false, text: e.message || 'İşlem başarısız oldu.' })
+    } finally {
+      setBusyId(null)
     }
   }
 
-  const setItemsStatus = (lines: any[], itemStatus: string) =>
-    Promise.all(
-      lines.map((i) =>
-        api(`/order-items/${i.id}`, { method: 'PATCH', body: JSON.stringify({ itemStatus }) }),
-      ),
+  const prepare = (s: any) =>
+    run(
+      `prep-${s.id}`,
+      () =>
+        api('/shipments/simulate', {
+          method: 'POST',
+          body: JSON.stringify({ shipmentId: s.id, action: 'preparing' }),
+        }),
+      'Hazırlanıyor olarak işaretlendi.',
     )
 
-  const prepare = (_s: any, lines: any[]) =>
-    run(() => setItemsStatus(lines, 'preparing'), 'Hazırlanıyor olarak işaretlendi.')
-
-  const ship = (s: any, lines: any[]) => {
+  const ship = (s: any) => {
     const f = edit[s.id]
-    if (!f?.carrier || !f?.trackingNumber) return setMsg('Kargo firması ve takip numarası zorunlu.')
-    run(async () => {
-      await api(`/shipments/${s.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          carrier: f.carrier,
-          trackingNumber: f.trackingNumber,
-          status: 'in_transit',
+    if (!f?.carrier?.trim() || !f?.trackingNumber?.trim()) {
+      setMsg({ ok: false, text: 'Kargo firması ve takip numarası zorunludur.' })
+      return
+    }
+    run(
+      `ship-${s.id}`,
+      () =>
+        api('/shipments/simulate', {
+          method: 'POST',
+          body: JSON.stringify({
+            shipmentId: s.id,
+            action: 'ship',
+            carrier: f.carrier.trim(),
+            trackingNumber: f.trackingNumber.trim(),
+          }),
         }),
-      })
-      await setItemsStatus(lines, 'shipped')
-    }, 'Kargoya verildi.')
+      'Kargoya verildi ve müşteriye aktarıldı.',
+    )
   }
 
   const outForDelivery = (s: any) =>
-    run(async () => {
-      await api(`/shipments/${s.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'out_for_delivery' }),
-      })
-    }, 'Dağıtıma çıkarıldı.')
+    run(
+      `out-${s.id}`,
+      () =>
+        api('/shipments/simulate', {
+          method: 'POST',
+          body: JSON.stringify({ shipmentId: s.id, action: 'out_for_delivery' }),
+        }),
+      'Dağıtıma çıkarıldı.',
+    )
 
   const deliverWithCode = (s: any) => {
     const code = (deliveryCodes[s.id] || '').trim()
-    if (code.length !== 6) return setMsg('Müşteriden alınan 6 haneli teslimat kodunu girin.')
-    run(async () => {
-      await api('/shipments/simulate', {
-        method: 'POST',
-        body: JSON.stringify({
-          shipmentId: s.id,
-          action: 'deliver',
-          deliveryCode: code,
+    if (code.length !== 6) {
+      setMsg({ ok: false, text: 'Müşteriden alınan 6 haneli teslimat kodunu girin.' })
+      return
+    }
+    run(
+      `del-${s.id}`,
+      () =>
+        api('/shipments/simulate', {
+          method: 'POST',
+          body: JSON.stringify({
+            shipmentId: s.id,
+            action: 'deliver',
+            deliveryCode: code,
+          }),
         }),
-      })
-    }, 'Teslimat kodu doğrulandı ve sipariş teslim edildi.')
+      'Teslimat kodu doğrulandı ve sipariş teslim edildi.',
+    )
   }
 
   return (
     <>
       <h1>Siparişler</h1>
-      {msg && <p className="muted">{msg}</p>}
+      {msg && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            marginBottom: 12,
+            background: msg.ok ? '#ecfdf5' : '#fef2f2',
+            border: `1px solid ${msg.ok ? '#a7f3d0' : '#fecaca'}`,
+            color: msg.ok ? '#065f46' : '#991b1b',
+            fontSize: 14,
+          }}
+        >
+          {msg.text}
+        </div>
+      )}
+
       {shipments.length === 0 && <p className="muted">Ödemesi tamamlanmış sipariş yok.</p>}
+
+      <datalist id="carrier-list">
+        {CARRIER_SUGGESTIONS.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+
       <div className="stack">
         {shipments.map((s) => {
           const lines = items.filter(
@@ -145,9 +197,10 @@ export default function SellerOrders() {
               ))}
 
               {s.status === 'label_created' && (
-                <div className="row" style={{ flexWrap: 'wrap' }}>
+                <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
                   <input
-                    placeholder="Kargo firması"
+                    list="carrier-list"
+                    placeholder="Kargo firması (örn. Yurtiçi Kargo)"
                     value={f.carrier}
                     onChange={(e) =>
                       setEdit({ ...edit, [s.id]: { ...f, carrier: e.target.value } })
@@ -160,10 +213,19 @@ export default function SellerOrders() {
                       setEdit({ ...edit, [s.id]: { ...f, trackingNumber: e.target.value } })
                     }
                   />
-                  <button type="button" className="secondary" onClick={() => prepare(s, lines)}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busyId === `prep-${s.id}`}
+                    onClick={() => prepare(s)}
+                  >
                     Hazırlanıyor
                   </button>
-                  <button type="button" onClick={() => ship(s, lines)}>
+                  <button
+                    type="button"
+                    disabled={busyId === `ship-${s.id}`}
+                    onClick={() => ship(s)}
+                  >
                     Kargoya Ver
                   </button>
                 </div>
@@ -173,12 +235,13 @@ export default function SellerOrders() {
                 <div className="stack" style={{ gap: 8 }}>
                   <div className="row between">
                     <span className="muted">
-                      {s.carrier} · {s.trackingNumber}
+                      {s.carrier} · <strong>#{s.trackingNumber}</strong>
                     </span>
                     {s.status === 'in_transit' && (
                       <button
                         type="button"
                         className="secondary"
+                        disabled={busyId === `out-${s.id}`}
                         onClick={() => outForDelivery(s)}
                       >
                         Dağıtıma Çıkar
@@ -199,7 +262,11 @@ export default function SellerOrders() {
                       }
                       style={{ width: 210 }}
                     />
-                    <button type="button" onClick={() => deliverWithCode(s)}>
+                    <button
+                      type="button"
+                      disabled={busyId === `del-${s.id}`}
+                      onClick={() => deliverWithCode(s)}
+                    >
                       Kod ile Teslim Et
                     </button>
                   </div>

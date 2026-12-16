@@ -254,34 +254,77 @@ export default function OrdersPage() {
                           borderRadius: 8,
                           background: '#fff7ed',
                           border: '1px dashed #fb923c',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
+                          display: 'grid',
                           gap: 8,
                         }}
                       >
-                        <div style={{ fontSize: 13 }}>
-                          <strong>Teslimat Doğrulama Kodu:</strong>{' '}
-                          <span style={{ color: '#9a3412' }}>
-                            Kurye teslimat sırasında bu 6 haneli kodu isteyecektir.
-                          </span>
-                        </div>
-                        <span
+                        <div
                           style={{
-                            fontFamily: 'monospace',
-                            fontSize: 18,
-                            fontWeight: 800,
-                            letterSpacing: 3,
-                            padding: '4px 12px',
-                            borderRadius: 6,
-                            background: '#ffffff',
-                            border: '1px solid #fdba74',
-                            color: '#ea580c',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 8,
                           }}
                         >
-                          {sh.deliveryCode}
-                        </span>
+                          <div style={{ fontSize: 13 }}>
+                            <strong>Teslimat Doğrulama Kodu:</strong>{' '}
+                            <span style={{ color: '#9a3412' }}>
+                              Kurye teslimat sırasında bu 6 haneli kodu isteyecektir.
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              fontFamily: 'monospace',
+                              fontSize: 18,
+                              fontWeight: 800,
+                              letterSpacing: 3,
+                              padding: '4px 12px',
+                              borderRadius: 6,
+                              background: '#ffffff',
+                              border: '1px solid #fdba74',
+                              color: '#ea580c',
+                            }}
+                          >
+                            {sh.deliveryCode}
+                          </span>
+                        </div>
+
+                        <div className="row" style={{ flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                          <input
+                            placeholder="6 haneli teslimat kodu"
+                            maxLength={6}
+                            value={enteredCode}
+                            onChange={(e) =>
+                              setCodeInputs((prev) => ({
+                                ...prev,
+                                [simKey]: e.target.value.replace(/\D/g, ''),
+                              }))
+                            }
+                            style={{ width: 180 }}
+                          />
+                          <button
+                            type="button"
+                            disabled={busyKey === `${simKey}-deliver` || enteredCode.length < 6}
+                            onClick={() =>
+                              act(
+                                `${simKey}-deliver`,
+                                () =>
+                                  api('/shipments/simulate', {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                      shipmentId: sh.id,
+                                      action: 'deliver',
+                                      deliveryCode: enteredCode,
+                                    }),
+                                  }),
+                                'Teslimat kodu doğrulandı! Ürün teslim edildi.',
+                              )
+                            }
+                          >
+                            Kodu Girip Teslim Al
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -295,140 +338,6 @@ export default function OrdersPage() {
                             </span>
                           </div>
                         ))}
-                      </div>
-                    )}
-
-                    {!isDelivered && !isCancelledOrRefunded && o.status !== 'pending_payment' && (
-                      <div
-                        style={{
-                          padding: 10,
-                          borderRadius: 8,
-                          background: '#f8fafc',
-                          border: '1px solid #e2e8f0',
-                          display: 'grid',
-                          gap: 8,
-                        }}
-                      >
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>
-                          Kargo & Teslimat Süreci Simülasyonu (Test)
-                        </div>
-
-                        <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                          {!sh && (
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={busyKey === `${simKey}-init`}
-                              onClick={() =>
-                                act(
-                                  `${simKey}-init`,
-                                  () =>
-                                    api('/shipments/simulate', {
-                                      method: 'POST',
-                                      body: JSON.stringify({ orderId: o.id, action: 'init' }),
-                                    }),
-                                  'Kargo kaydı ve 6 haneli teslimat kodu oluşturuldu.',
-                                )
-                              }
-                            >
-                              Kargo & Kod Oluştur
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={busyKey === `${simKey}-ship`}
-                            onClick={() =>
-                              act(
-                                `${simKey}-ship`,
-                                () =>
-                                  api('/shipments/simulate', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                      ...(sh ? { shipmentId: sh.id } : { orderId: o.id }),
-                                      action: 'ship',
-                                    }),
-                                  }),
-                                'Kargoya verildi olarak simüle edildi.',
-                              )
-                            }
-                          >
-                            1. Kargoya Ver
-                          </button>
-
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={busyKey === `${simKey}-out`}
-                            onClick={() =>
-                              act(
-                                `${simKey}-out`,
-                                () =>
-                                  api('/shipments/simulate', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                      ...(sh ? { shipmentId: sh.id } : { orderId: o.id }),
-                                      action: 'out_for_delivery',
-                                    }),
-                                  }),
-                                'Dağıtıma çıktı olarak simüle edildi.',
-                              )
-                            }
-                          >
-                            2. Dağıtıma Çıkar
-                          </button>
-                        </div>
-
-                        {sh?.deliveryCode && (
-                          <div className="row" style={{ flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                            <input
-                              placeholder="6 haneli teslimat kodu"
-                              maxLength={6}
-                              value={enteredCode}
-                              onChange={(e) =>
-                                setCodeInputs((prev) => ({
-                                  ...prev,
-                                  [simKey]: e.target.value.replace(/\D/g, ''),
-                                }))
-                              }
-                              style={{ width: 180 }}
-                            />
-                            <button
-                              type="button"
-                              className="secondary"
-                              onClick={() =>
-                                setCodeInputs((prev) => ({
-                                  ...prev,
-                                  [simKey]: String(sh.deliveryCode),
-                                }))
-                              }
-                            >
-                              Kodu Doldur
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyKey === `${simKey}-deliver` || enteredCode.length < 6}
-                              onClick={() =>
-                                act(
-                                  `${simKey}-deliver`,
-                                  () =>
-                                    api('/shipments/simulate', {
-                                      method: 'POST',
-                                      body: JSON.stringify({
-                                        shipmentId: sh.id,
-                                        action: 'deliver',
-                                        deliveryCode: enteredCode,
-                                      }),
-                                    }),
-                                  'Teslimat kodu doğrulandı! Ürün teslim edildi.',
-                                )
-                              }
-                            >
-                              3. Kod ile Teslim Et
-                            </button>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -448,7 +357,7 @@ export default function OrdersPage() {
                             method: 'POST',
                             body: JSON.stringify({ orderId: o.id }),
                           }),
-                        'Ödeme onaylandı! Kargo takip ve teslimat kodu hazır.',
+                        'Ödeme onaylandı! Satıcı kargoladığında buradan takip edebilirsiniz.',
                       )
                     }
                   >

@@ -121,12 +121,19 @@ export const Shipments: CollectionConfig = {
             const prevHistory = Array.isArray(originalDoc?.trackingHistory)
               ? originalDoc.trackingHistory
               : []
+            const carrierName = data.carrier || originalDoc?.carrier
+            const trackNo = data.trackingNumber || originalDoc?.trackingNumber
+            const defaultShipLabel =
+              data.status === 'in_transit' && carrierName && trackNo
+                ? `${carrierName} (${trackNo}) ile yola çıktı`
+                : STATUS_LABELS[data.status] || data.status
             const customNote = (req.context as any)?.trackingNote
+
             data.trackingHistory = [
               ...prevHistory,
               {
                 status: data.status,
-                label: customNote || STATUS_LABELS[data.status] || data.status,
+                label: customNote || defaultShipLabel,
                 timestamp: now,
               },
             ]
@@ -229,6 +236,14 @@ export const Shipments: CollectionConfig = {
           return Response.json({ error: 'action parametresi zorunlu.' }, { status: 400 })
         }
 
+        // Müşteri yalnızca teslimat koduyla teslim alma (deliver) işlemini yapabilir
+        if (req.user.role === 'customer' && action !== 'deliver') {
+          return Response.json(
+            { error: 'Kargo süreci güncellemeleri yalnızca satıcı tarafından yapılabilir.' },
+            { status: 403 },
+          )
+        }
+
         let targetShipments: any[] = []
 
         if (shipmentId) {
@@ -268,7 +283,6 @@ export const Shipments: CollectionConfig = {
           if (existing.docs.length > 0) {
             targetShipments = existing.docs
           } else {
-            // Admin'den direkt güncellenip shipment'ı oluşmamış siparişler için kargo kaydı aç
             const orderItems = await req.payload.find({
               collection: 'order-items',
               where: { order: { equals: String(orderId) } },
@@ -291,7 +305,7 @@ export const Shipments: CollectionConfig = {
                   shippingAddress: ord.shippingAddress,
                   status: 'label_created',
                   deliveryCode: String(randomInt(100000, 999999)),
-                },
+                } as any,
                 depth: 0,
                 overrideAccess: true,
               })
@@ -302,7 +316,7 @@ export const Shipments: CollectionConfig = {
           return Response.json({ error: 'orderId veya shipmentId zorunlu.' }, { status: 400 })
         }
 
-        // Yetki kontrolü
+        // Rol bazlı sahiplik kontrolü
         for (const sh of targetShipments) {
           const shOrderId = String(typeof sh.order === 'object' ? sh.order.id : sh.order)
           const shSellerId = String(typeof sh.seller === 'object' ? sh.seller.id : sh.seller)
@@ -333,6 +347,38 @@ export const Shipments: CollectionConfig = {
 
           if (action === 'init' || action === 'preparing') {
             patch.status = 'label_created'
+            const prevHistory = Array.isArray(sh.trackingHistory) ? sh.trackingHistory : []
+            patch.trackingHistory = [
+              ...prevHistory,
+              {
+                status: 'label_created',
+                label: 'Satıcı siparişi hazırlıyor',
+                timestamp: new Date().toISOString(),
+              },
+            ]
+
+            const shOrderId = String(typeof sh.order === 'object' ? sh.order.id : sh.order)
+            const shSellerId = String(typeof sh.seller === 'object' ? sh.seller.id : sh.seller)
+            const sellerItems = await req.payload.find({
+              collection: 'order-items',
+              where: {
+                and: [{ order: { equals: shOrderId } }, { seller: { equals: shSellerId } }],
+              },
+              pagination: false,
+              depth: 0,
+              overrideAccess: true,
+            })
+            for (const it of sellerItems.docs) {
+              if (it.itemStatus === 'pending') {
+                await req.payload.update({
+                  collection: 'order-items',
+                  id: it.id,
+                  data: { itemStatus: 'preparing' },
+                  depth: 0,
+                  overrideAccess: true,
+                })
+              }
+            }
           } else if (action === 'ship') {
             const chosenCarrier =
               carrier || sh.carrier || DEFAULT_CARRIERS[randomInt(0, DEFAULT_CARRIERS.length)]
@@ -350,7 +396,7 @@ export const Shipments: CollectionConfig = {
             const inputCode = String(deliveryCode || '').trim()
             if (!inputCode || inputCode !== String(currentCode)) {
               return Response.json(
-                { error: 'Teslimat kodu hatalı! Lütfen müşteriye iletilen 6 haneli kodu girin.' },
+                { error: 'Teslimat kodu hatalı! Lütfen 6 haneli teslimat kodunu doğru girin.' },
                 { status: 400 },
               )
             }
@@ -363,7 +409,7 @@ export const Shipments: CollectionConfig = {
           const updated = await req.payload.update({
             collection: 'shipments',
             id: sh.id,
-            data: patch,
+            data: patch as any,
             depth: 0,
             overrideAccess: true,
             req,
@@ -414,7 +460,6 @@ export const Shipments: CollectionConfig = {
         description: 'Teslimat sırasında kuryeye verilen 6 haneli doğrulama kodu.',
       },
       access: {
-        // Satıcı bu kodu API'den okuyamaz; müşteriden alıp doğrulamalıdır
         read: ({ req }) => req.user?.role !== 'seller',
         update: ({ req }) => Boolean(req.user?.role === 'admin'),
       },
