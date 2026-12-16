@@ -29,7 +29,6 @@ export default function SellerOrders() {
   const [shipments, setShipments] = useState<any[]>([])
   const [items, setItems] = useState<any[]>([])
   const [edit, setEdit] = useState<Record<string, { carrier: string; trackingNumber: string }>>({})
-  const [deliveryCodes, setDeliveryCodes] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -110,27 +109,6 @@ export default function SellerOrders() {
         }),
       'Dağıtıma çıkarıldı.',
     )
-
-  const deliverWithCode = (s: any) => {
-    const code = (deliveryCodes[s.id] || '').trim()
-    if (code.length !== 6) {
-      setMsg({ ok: false, text: 'Müşteriden alınan 6 haneli teslimat kodunu girin.' })
-      return
-    }
-    run(
-      `del-${s.id}`,
-      () =>
-        api('/shipments/simulate', {
-          method: 'POST',
-          body: JSON.stringify({
-            shipmentId: s.id,
-            action: 'deliver',
-            deliveryCode: code,
-          }),
-        }),
-      'Teslimat kodu doğrulandı ve sipariş teslim edildi.',
-    )
-  }
 
   return (
     <>
@@ -232,44 +210,27 @@ export default function SellerOrders() {
               )}
 
               {(s.status === 'in_transit' || s.status === 'out_for_delivery') && (
-                <div className="stack" style={{ gap: 8 }}>
-                  <div className="row between">
-                    <span className="muted">
-                      {s.carrier} · <strong>#{s.trackingNumber}</strong>
-                    </span>
-                    {s.status === 'in_transit' && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={busyId === `out-${s.id}`}
-                        onClick={() => outForDelivery(s)}
-                      >
-                        Dağıtıma Çıkar
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                    <input
-                      placeholder="Müşteri teslimat kodu (6 hane)"
-                      maxLength={6}
-                      value={deliveryCodes[s.id] || ''}
-                      onChange={(e) =>
-                        setDeliveryCodes((prev) => ({
-                          ...prev,
-                          [s.id]: e.target.value.replace(/\D/g, ''),
-                        }))
-                      }
-                      style={{ width: 210 }}
-                    />
+                <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <span className="muted">
+                    {s.carrier} · <strong>#{s.trackingNumber}</strong>
+                    {s.status === 'out_for_delivery' && ' · Müşterinin teslim alması bekleniyor'}
+                  </span>
+                  {s.status === 'in_transit' && (
                     <button
                       type="button"
-                      disabled={busyId === `del-${s.id}`}
-                      onClick={() => deliverWithCode(s)}
+                      className="secondary"
+                      disabled={busyId === `out-${s.id}`}
+                      onClick={() => outForDelivery(s)}
                     >
-                      Kod ile Teslim Et
+                      Dağıtıma Çıkar
                     </button>
-                  </div>
+                  )}
+                </div>
+              )}
+
+              {s.status === 'delivered' && s.carrier && s.trackingNumber && (
+                <div className="muted" style={{ fontSize: 13 }}>
+                  {s.carrier} · <strong>#{s.trackingNumber}</strong>
                 </div>
               )}
             </div>

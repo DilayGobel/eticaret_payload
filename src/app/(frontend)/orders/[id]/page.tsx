@@ -66,6 +66,7 @@ export default function OrderItemDetailPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [deliveryCodeInput, setDeliveryCodeInput] = useState('')
   const [reason, setReason] = useState('damaged_product')
+  const [description, setDescription] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -371,82 +372,100 @@ export default function OrderItemDetailPage() {
         )}
       </div>
 
-      {/* 3. İade Seçeneği (Kargo Takibinin Altında) */}
-      <div className="panel stack">
-        <h3 style={{ margin: 0 }}>İade Seçeneği</h3>
+      {/* 3. İade Seçeneği (Yalnızca teslim edildiyse veya mevcut iade kaydı varsa gösterilir) */}
+      {(refund || isDelivered) && (
+        <div className="panel stack">
+          <h3 style={{ margin: 0 }}>İade Seçeneği</h3>
 
-        {refund ? (
-          <div className="stack" style={{ gap: 6, fontSize: 14 }}>
-            <div>
-              İade Durumu:{' '}
-              <span className="tag">{REFUND_STATUS[refund.status] ?? refund.status}</span>
+          {refund ? (
+            <div className="stack" style={{ gap: 6, fontSize: 14 }}>
+              <div>
+                İade Durumu:{' '}
+                <span className="tag">{REFUND_STATUS[refund.status] ?? refund.status}</span>
+              </div>
+              <div className="muted">
+                İade Nedeni: <strong>{REFUND_REASONS[refund.reason] ?? refund.reason}</strong>
+              </div>
+              {refund.description && (
+                <div className="muted">
+                  Açıklama: <strong>{refund.description}</strong>
+                </div>
+              )}
+              <div className="muted">
+                İade Tutarı: <strong>{formatTRY(refund.refundAmount)}</strong>
+              </div>
             </div>
-            <div className="muted">
-              İade Nedeni: <strong>{REFUND_REASONS[refund.reason] ?? refund.reason}</strong>
-            </div>
-            <div className="muted">
-              İade Tutarı: <strong>{formatTRY(refund.refundAmount)}</strong>
-            </div>
-          </div>
-        ) : isDelivered ? (
-          <div className="stack" style={{ gap: 10 }}>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Ürününüz teslim edildi. İade nedenini seçerek iade talebi oluşturabilirsiniz.
-            </p>
+          ) : (
+            <div className="stack" style={{ gap: 10 }}>
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                Ürününüz teslim edildi. İade nedenini seçip açıklama yazarak iade talebi oluşturabilirsiniz.
+              </p>
 
-            <div className="row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <select
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                style={{ minWidth: 230 }}
-              >
-                {Object.entries(REFUND_REASONS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+              <div className="stack" style={{ gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>İade Nedeni</label>
+                <select
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  style={{ maxWidth: 320 }}
+                >
+                  {Object.entries(REFUND_REASONS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-              <button
-                type="button"
-                disabled={busy === 'refund'}
-                onClick={() =>
-                  act(
-                    'refund',
-                    () =>
-                      api('/refund-requests', {
-                        method: 'POST',
-                        body: JSON.stringify({ orderItem: item.id, reason }),
-                      }),
-                    'İade talebiniz oluşturuldu ve müşteri hizmetlerine iletildi.',
-                  )
-                }
-              >
-                {busy === 'refund' ? 'Gönderiliyor…' : 'İade Talebi Oluştur'}
-              </button>
-            </div>
+              <div className="stack" style={{ gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>
+                  Açıklama <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="İade talebinizle ilgili açıklamayı detaylıca yazın..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
 
-            <div>
-              <Link href="/help" className="muted" style={{ fontSize: 13, textDecoration: 'underline' }}>
-                Eksik veya yanlış ürün bildirimi için Destek Merkezi'ne yaz →
-              </Link>
+              <div>
+                <button
+                  type="button"
+                  disabled={busy === 'refund' || !description.trim()}
+                  onClick={() => {
+                    if (!description.trim()) {
+                      setMsg({ ok: false, text: 'Lütfen iade talebi için açıklama yazın.' })
+                      return
+                    }
+                    act(
+                      'refund',
+                      () =>
+                        api('/refund-requests', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            orderItem: item.id,
+                            reason,
+                            description: description.trim(),
+                          }),
+                        }),
+                      'İade talebiniz oluşturuldu ve müşteri hizmetlerine iletildi.',
+                    )
+                  }}
+                >
+                  {busy === 'refund' ? 'Gönderiliyor…' : 'İade Talebi Oluştur'}
+                </button>
+              </div>
+
+              <div>
+                <Link href="/help" className="muted" style={{ fontSize: 13, textDecoration: 'underline' }}>
+                  Eksik veya yanlış ürün bildirimi için Destek Merkezi'ne yaz →
+                </Link>
+              </div>
             </div>
-          </div>
-        ) : isCancelledOrRefunded ? (
-          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            Bu ürün için yeni bir iade işlemi yapılamaz.
-          </p>
-        ) : (
-          <div className="stack" style={{ gap: 6 }}>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              İade seçeneği, ürün teslim edildikten sonra aktif hale gelir.
-            </p>
-            <Link href="/help" className="muted" style={{ fontSize: 13, textDecoration: 'underline' }}>
-              Teslimat öncesi değişiklik veya iptal talebi için Destek Merkezi'ne yaz →
-            </Link>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

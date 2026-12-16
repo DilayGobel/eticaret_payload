@@ -111,10 +111,9 @@ export const Shipments: CollectionConfig = {
           if (
             data.status === 'delivered' &&
             originalDoc?.status !== 'delivered' &&
-            req.user?.role === 'seller' &&
-            !(req.context as any)?.codeVerified
+            req.user?.role === 'seller'
           ) {
-            throw new Error('Teslimatı tamamlamak için müşterinin 6 haneli teslimat kodunu doğrulamalısınız.')
+            throw new Error('Teslimat onayı yalnızca müşteri tarafından teslimat kodu girilerek tamamlanabilir.')
           }
 
           if (data.status && data.status !== originalDoc?.status) {
@@ -236,10 +235,16 @@ export const Shipments: CollectionConfig = {
           return Response.json({ error: 'action parametresi zorunlu.' }, { status: 400 })
         }
 
-        // Müşteri yalnızca teslimat koduyla teslim alma (deliver) işlemini yapabilir
         if (req.user.role === 'customer' && action !== 'deliver') {
           return Response.json(
             { error: 'Kargo süreci güncellemeleri yalnızca satıcı tarafından yapılabilir.' },
+            { status: 403 },
+          )
+        }
+
+        if (req.user.role === 'seller' && action === 'deliver') {
+          return Response.json(
+            { error: 'Teslim alma işlemi yalnızca müşteri hesabından yapılabilir.' },
             { status: 403 },
           )
         }
@@ -316,7 +321,6 @@ export const Shipments: CollectionConfig = {
           return Response.json({ error: 'orderId veya shipmentId zorunlu.' }, { status: 400 })
         }
 
-        // Rol bazlı sahiplik kontrolü
         for (const sh of targetShipments) {
           const shOrderId = String(typeof sh.order === 'object' ? sh.order.id : sh.order)
           const shSellerId = String(typeof sh.seller === 'object' ? sh.seller.id : sh.seller)
