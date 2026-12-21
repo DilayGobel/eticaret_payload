@@ -5,7 +5,7 @@ import { getOwnOrderIds } from '../access/orderScope'
 import { getOwnSellerId } from '../access/sellerScope'
 
 const STATUS_LABELS: Record<string, string> = {
-  label_created: 'Sipariş hazırlanıyor / Kargo kaydı oluşturuldu',
+  label_created: 'Sipariş alındı, satıcının hazırlaması bekleniyor',
   in_transit: 'Kargoya verildi, transfer merkezinde',
   out_for_delivery: 'Dağıtıma çıktı, kurye yolda',
   delivered: 'Teslimat kodu doğrulandı ve teslim edildi',
@@ -155,6 +155,12 @@ export const Shipments: CollectionConfig = {
       async ({ doc, previousDoc, req }) => {
         if (doc.status === previousDoc?.status) return doc
 
+        let targetItemStatus: string | null = null
+        if (doc.status === 'in_transit' || doc.status === 'out_for_delivery') targetItemStatus = 'shipped'
+        else if (doc.status === 'delivered') targetItemStatus = 'delivered'
+
+        if (!targetItemStatus) return doc
+
         const orderId = String(typeof doc.order === 'object' ? doc.order.id : doc.order)
         const sellerId = String(typeof doc.seller === 'object' ? doc.seller.id : doc.seller)
 
@@ -168,24 +174,16 @@ export const Shipments: CollectionConfig = {
           overrideAccess: true,
         })
 
-        let targetItemStatus: string | null = null
-        if (doc.status === 'label_created') targetItemStatus = 'preparing'
-        else if (doc.status === 'in_transit' || doc.status === 'out_for_delivery') targetItemStatus = 'shipped'
-        else if (doc.status === 'delivered') targetItemStatus = 'delivered'
-
-        if (targetItemStatus) {
-          for (const item of itemsRes.docs) {
-            if (['cancelled', 'refunded'].includes(item.itemStatus)) continue
-            if (doc.status === 'label_created' && item.itemStatus !== 'pending') continue
-            if (item.itemStatus !== targetItemStatus) {
-              await req.payload.update({
-                collection: 'order-items',
-                id: item.id,
-                data: { itemStatus: targetItemStatus as any },
-                depth: 0,
-                overrideAccess: true,
-              })
-            }
+        for (const item of itemsRes.docs) {
+          if (['cancelled', 'refunded'].includes(item.itemStatus)) continue
+          if (item.itemStatus !== targetItemStatus) {
+            await req.payload.update({
+              collection: 'order-items',
+              id: item.id,
+              data: { itemStatus: targetItemStatus as any },
+              depth: 0,
+              overrideAccess: true,
+            })
           }
         }
 
@@ -352,17 +350,10 @@ export const Shipments: CollectionConfig = {
           const patch: Record<string, any> = {}
           if (!sh.deliveryCode) patch.deliveryCode = currentCode
 
-          if (action === 'init' || action === 'preparing') {
+          if (action === 'init') {
             patch.status = 'label_created'
-            const prevHistory = Array.isArray(sh.trackingHistory) ? sh.trackingHistory : []
-            patch.trackingHistory = [
-              ...prevHistory,
-              {
-                status: 'label_created',
-                label: 'Satıcı siparişi hazırlıyor',
-                timestamp: new Date().toISOString(),
-              },
-            ]
+          } else if (action === 'preparing') {
+            patch.status = 'label_created'
 
             const shOrderId = String(typeof sh.order === 'object' ? sh.order.id : sh.order)
             const shSellerId = String(typeof sh.seller === 'object' ? sh.seller.id : sh.seller)
@@ -375,6 +366,8 @@ export const Shipments: CollectionConfig = {
               depth: 0,
               overrideAccess: true,
             })
+
+            let movedToPreparing = false
             for (const it of sellerItems.docs) {
               if (it.itemStatus === 'pending') {
                 await req.payload.update({
@@ -384,7 +377,20 @@ export const Shipments: CollectionConfig = {
                   depth: 0,
                   overrideAccess: true,
                 })
+                movedToPreparing = true
               }
+            }
+
+            if (movedToPreparing) {
+              const prevHistory = Array.isArray(sh.trackingHistory) ? sh.trackingHistory : []
+              patch.trackingHistory = [
+                ...prevHistory,
+                {
+                  status: 'label_created',
+                  label: 'Satıcı siparişi hazırlıyor',
+                  timestamp: new Date().toISOString(),
+                },
+              ]
             }
           } else if (action === 'ship') {
             const chosenCarrier =

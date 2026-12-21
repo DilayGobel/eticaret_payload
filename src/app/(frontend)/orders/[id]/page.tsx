@@ -48,7 +48,7 @@ function getStepIndex(shipmentStatus?: string, itemStatus?: string) {
   if (itemStatus === 'delivered' || shipmentStatus === 'delivered') return 3
   if (shipmentStatus === 'out_for_delivery') return 2
   if (shipmentStatus === 'in_transit' || itemStatus === 'shipped') return 1
-  if (shipmentStatus === 'label_created' || itemStatus === 'preparing') return 0
+  if (itemStatus === 'preparing') return 0
   return -1
 }
 

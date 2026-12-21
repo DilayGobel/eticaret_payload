@@ -146,12 +146,18 @@ export default function SellerOrders() {
           )
           const a = s.shippingAddress || {}
           const f = edit[s.id] || { carrier: '', trackingNumber: '' }
+          const isPreparing = lines.length > 0 && lines.every((i) => i.itemStatus === 'preparing')
           return (
             <div key={s.id} className="panel stack">
               <div className="row between">
                 <strong>{s.orderNumber || `#${String(s.order).slice(0, 8)}`}</strong>
-                <span className="tag">{SHIP_STATUS[s.status] ?? s.status}</span>
-              </div>
+                <span className="tag">
+                  {s.status === 'label_created'
+                    ? isPreparing
+                      ? 'Hazırlanıyor'
+                      : 'Kargolanacak (Bekliyor)'
+                    : (SHIP_STATUS[s.status] ?? s.status)}
+                </span>              </div>
 
               <div className="muted">
                 <div>
@@ -194,10 +200,10 @@ export default function SellerOrders() {
                   <button
                     type="button"
                     className="secondary"
-                    disabled={busyId === `prep-${s.id}`}
+                    disabled={isPreparing || busyId === `prep-${s.id}`}
                     onClick={() => prepare(s)}
                   >
-                    Hazırlanıyor
+                    {isPreparing ? 'Hazırlanıyor ✓' : busyId === `prep-${s.id}` ? 'Güncelleniyor…' : 'Hazırlanıyor'}
                   </button>
                   <button
                     type="button"

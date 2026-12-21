@@ -120,20 +120,6 @@ export const Orders: CollectionConfig = {
             }
           }
 
-          if (doc.status === 'paid') {
-            for (const item of orderItems.docs) {
-              if (item.itemStatus === 'pending') {
-                await req.payload.update({
-                  collection: 'order-items',
-                  id: item.id,
-                  data: { itemStatus: 'preparing' },
-                  depth: 0,
-                  overrideAccess: true,
-                })
-              }
-            }
-          }
-
           if (doc.status === 'completed') {
             for (const item of orderItems.docs) {
               if (!['cancelled', 'refunded', 'delivered'].includes(item.itemStatus)) {
@@ -509,18 +495,6 @@ export const Orders: CollectionConfig = {
                   status: 'label_created',
                   deliveryCode: String(randomInt(100000, 999999)),
                 } as any,
-                depth: 0,
-                overrideAccess: true,
-              })
-            }
-          }
-
-          for (const item of orderItems.docs) {
-            if (item.itemStatus === 'pending') {
-              await req.payload.update({
-                collection: 'order-items',
-                id: item.id,
-                data: { itemStatus: 'preparing' },
                 depth: 0,
                 overrideAccess: true,
               })
