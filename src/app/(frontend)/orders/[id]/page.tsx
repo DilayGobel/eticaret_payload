@@ -82,12 +82,23 @@ export default function OrderItemDetailPage() {
   }, [id])
 
   useEffect(() => {
-    if (user) {
+    const sh = data?.shipment
+    if (sh?.status !== 'in_transit') return
+
+    const history = Array.isArray(sh.trackingHistory) ? sh.trackingHistory : []
+    const shipEntry = [...history]
+      .reverse()
+      .find((h: any) => h?.status === 'in_transit' && h?.timestamp)
+    const shippedAt = new Date(shipEntry?.timestamp || sh.updatedAt).getTime()
+    if (Number.isNaN(shippedAt)) return
+
+    const remaining = shippedAt + 2 * 60 * 1000 - Date.now()
+    const timer = setTimeout(() => {
       load()
-    } else if (!authLoading) {
-      setLoading(false)
-    }
-  }, [user, authLoading, load])
+    }, Math.max(remaining + 1000, 5000))
+
+    return () => clearTimeout(timer)
+  }, [data?.shipment, load])
 
   const act = async (key: string, fn: () => Promise<any>, okText: string) => {
     setMsg(null)

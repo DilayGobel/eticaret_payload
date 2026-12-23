@@ -3,6 +3,7 @@ import { randomInt } from 'node:crypto'
 import { eq, sql } from '@payloadcms/db-postgres/drizzle'
 import { integerMoney } from '../utils/money'
 import { calcDiscount, calcShipping } from '../utils/coupon'
+import { autoPromoteShipmentIfDue } from '../utils/shipmentAutoProgress'
 
 const PROVIDERS = ['iyzico', 'stripe', 'paytr', 'bank_transfer']
 const SEP = '|||'
@@ -152,7 +153,7 @@ export const Orders: CollectionConfig = {
     ],
   },
   endpoints: [
-    
+
     // ───────────────────────── HIZLI SİPARİŞ LİSTESİ (TEK İSTEK - DRIZZLE) ─────────────────────────
     {
       path: '/my-list',
@@ -221,6 +222,20 @@ export const Orders: CollectionConfig = {
             })
             .from(t.shipments)
             .where(inList(t.shipments.order, orderIds)),
+          db
+            .select({
+              id: t.shipments.id,
+              order: t.shipments.order,
+              seller: t.shipments.seller,
+              carrier: t.shipments.carrier,
+              trackingNumber: t.shipments.trackingNumber,
+              deliveryCode: t.shipments.deliveryCode,
+              status: t.shipments.status,
+              trackingHistory: t.shipments.trackingHistory,
+              updatedAt: t.shipments.updatedAt,
+            })
+            .from(t.shipments)
+            .where(inList(t.shipments.order, orderIds)),
         ])
 
         for (const sh of shipments) {
@@ -233,18 +248,25 @@ export const Orders: CollectionConfig = {
             sh.deliveryCode = code
           }
         }
+        const promotedShipments = await Promise.all(
+          shipments.map((sh: any) =>
+            sh.status === 'in_transit'
+              ? autoPromoteShipmentIfDue(db, t, sh, req.payload.logger)
+              : sh,
+          ),
+        )
 
         const itemIds = rawItems.map((i: any) => String(i.id))
         const refunds =
           itemIds.length > 0
             ? await db
-                .select({
-                  id: t.refund_requests.id,
-                  orderItem: t.refund_requests.orderItem,
-                  status: t.refund_requests.status,
-                })
-                .from(t.refund_requests)
-                .where(inList(t.refund_requests.orderItem, itemIds))
+              .select({
+                id: t.refund_requests.id,
+                orderItem: t.refund_requests.orderItem,
+                status: t.refund_requests.status,
+              })
+              .from(t.refund_requests)
+              .where(inList(t.refund_requests.orderItem, itemIds))
             : []
 
         const items = rawItems.map((it: any) => ({
@@ -256,18 +278,18 @@ export const Orders: CollectionConfig = {
           itemStatus: it.itemStatus,
           variant: it.variantId
             ? {
-                id: it.variantId,
-                sku: it.variantSku,
-                price: it.variantPrice,
-                options: it.variantOptions,
-                product: it.productId
-                  ? {
-                      id: it.productId,
-                      name: it.productName,
-                      slug: it.productSlug,
-                    }
-                  : null,
-              }
+              id: it.variantId,
+              sku: it.variantSku,
+              price: it.variantPrice,
+              options: it.variantOptions,
+              product: it.productId
+                ? {
+                  id: it.productId,
+                  name: it.productName,
+                  slug: it.productSlug,
+                }
+                : null,
+            }
             : null,
         }))
 
@@ -275,7 +297,7 @@ export const Orders: CollectionConfig = {
           orders,
           items,
           refunds,
-          shipments,
+          shipments: promotedShipments,
         })
       },
     },
@@ -381,18 +403,18 @@ export const Orders: CollectionConfig = {
             imageUrl,
             variant: v
               ? {
-                  id: v.id,
-                  sku: v.sku,
-                  price: v.price,
-                  options: v.options,
-                  product: p
-                    ? {
-                        id: p.id,
-                        name: p.name,
-                        slug: p.slug,
-                      }
-                    : null,
-                }
+                id: v.id,
+                sku: v.sku,
+                price: v.price,
+                options: v.options,
+                product: p
+                  ? {
+                    id: p.id,
+                    name: p.name,
+                    slug: p.slug,
+                  }
+                  : null,
+              }
               : null,
           },
         })

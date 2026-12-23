@@ -3,6 +3,7 @@ import type { Access, CollectionConfig, Where } from 'payload'
 import { randomInt } from 'node:crypto'
 import { getOwnOrderIds } from '../access/orderScope'
 import { getOwnSellerId } from '../access/sellerScope'
+import { autoPromoteShipmentIfDue } from '../utils/shipmentAutoProgress'
 
 const STATUS_LABELS: Record<string, string> = {
   label_created: 'Sipariş alındı, satıcının hazırlaması bekleniyor',
@@ -111,6 +112,13 @@ export const Shipments: CollectionConfig = {
         if (operation === 'update') {
           if (!data.deliveryCode && !originalDoc?.deliveryCode) {
             data.deliveryCode = String(randomInt(100000, 999999))
+          }
+          if (
+            data.status === 'out_for_delivery' &&
+            originalDoc?.status !== 'out_for_delivery' &&
+            req.user?.role === 'seller'
+          ) {
+            throw new Error('Dağıtıma çıkma adımı kargoya verildikten 2 dakika sonra otomatik gerçekleşir.')
           }
 
           if (
@@ -224,6 +232,18 @@ export const Shipments: CollectionConfig = {
         return doc
       },
     ],
+
+    afterRead: [
+      async ({ doc, req }) => {
+        if (!doc?.id || doc.status !== 'in_transit') return doc
+        if (!doc.trackingHistory && !doc.updatedAt) return doc
+        const db = (req.payload.db as any)?.drizzle
+        const t = (req.payload.db as any)?.tables
+        if (!db || !t?.shipments) return doc
+        return autoPromoteShipmentIfDue(db, t, doc, req.payload.logger)
+      },
+    ],
+
   },
   endpoints: [
     {
@@ -245,6 +265,12 @@ export const Shipments: CollectionConfig = {
         if (!isStaff && action !== 'deliver' && req.user.role !== 'seller') {
           return Response.json(
             { error: 'Kargo süreci güncellemeleri yalnızca satıcı tarafından yapılabilir.' },
+            { status: 403 },
+          )
+        }
+        if (!isStaff && action === 'out_for_delivery') {
+          return Response.json(
+            { error: 'Dağıtıma çıkma adımı kargoya verildikten 2 dakika sonra otomatik gerçekleşir.' },
             { status: 403 },
           )
         }
@@ -400,7 +426,7 @@ export const Shipments: CollectionConfig = {
             patch.status = 'in_transit'
             patch.carrier = chosenCarrier
             patch.trackingNumber = chosenTracking
-            ;(req.context as any).trackingNote = `${chosenCarrier} (${chosenTracking}) ile yola çıktı`
+              ; (req.context as any).trackingNote = `${chosenCarrier} (${chosenTracking}) ile yola çıktı`
           } else if (action === 'out_for_delivery') {
             patch.status = 'out_for_delivery'
             if (!sh.carrier) patch.carrier = DEFAULT_CARRIERS[0]
@@ -414,7 +440,7 @@ export const Shipments: CollectionConfig = {
               )
             }
             patch.status = 'delivered'
-            ;(req.context as any).codeVerified = true
+              ; (req.context as any).codeVerified = true
           } else {
             return Response.json({ error: 'Geçersiz aksiyon.' }, { status: 400 })
           }

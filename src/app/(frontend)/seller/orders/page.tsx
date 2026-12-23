@@ -5,6 +5,8 @@ import { useSeller } from '@/components/SellerGate'
 import { api } from '@/lib/api'
 import { formatTRY } from '@/lib/money'
 
+const AUTO_OUT_FOR_DELIVERY_MS = 2 * 60 * 1000 // 2 dakika
+
 const SHIP_STATUS: Record<string, string> = {
   label_created: 'Kargolanacak',
   in_transit: 'Kargoda (Yolda)',
@@ -24,6 +26,24 @@ const CARRIER_SUGGESTIONS = [
 
 const idOf = (x: any) => String(typeof x === 'object' && x ? x.id : x)
 
+function getShippedAtMs(sh: any): number | null {
+  const history = Array.isArray(sh?.trackingHistory) ? sh.trackingHistory : []
+  const shipEntry = [...history]
+    .reverse()
+    .find((h: any) => h?.status === 'in_transit' && h?.timestamp)
+  const raw = shipEntry?.timestamp || sh?.updatedAt
+  if (!raw) return null
+  const ms = new Date(raw).getTime()
+  return Number.isNaN(ms) ? null : ms
+}
+
+function formatCountdown(ms: number) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000))
+  const m = String(Math.floor(totalSec / 60)).padStart(2, '0')
+  const s = String(totalSec % 60).padStart(2, '0')
+  return `${m}:${s}`
+}
+
 export default function SellerOrders() {
   const seller = useSeller()
   const [shipments, setShipments] = useState<any[]>([])
@@ -31,6 +51,7 @@ export default function SellerOrders() {
   const [edit, setEdit] = useState<Record<string, { carrier: string; trackingNumber: string }>>({})
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
 
   const load = useCallback(async () => {
     const [sh, it] = await Promise.all([
@@ -51,6 +72,37 @@ export default function SellerOrders() {
   useEffect(() => {
     load()
   }, [load])
+
+  const hasInTransit = shipments.some((s) => s.status === 'in_transit')
+
+  // Kalan süre geri sayımı (yalnızca kargoda ürün varken çalışır)
+  useEffect(() => {
+    if (!hasInTransit) return
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [hasInTransit])
+
+  // 2 dakika dolduğunda listeyi otomatik yenile
+  useEffect(() => {
+    const inTransit = shipments.filter((s) => s.status === 'in_transit')
+    if (inTransit.length === 0) return
+
+    let minDelay = Infinity
+    for (const s of inTransit) {
+      const shippedAt = getShippedAtMs(s)
+      if (!shippedAt) continue
+      const remaining = shippedAt + AUTO_OUT_FOR_DELIVERY_MS - Date.now()
+      if (remaining < minDelay) minDelay = remaining
+    }
+
+    if (minDelay === Infinity) return
+    const timer = setTimeout(() => {
+      load()
+    }, Math.max(minDelay + 1000, 5000))
+
+    return () => clearTimeout(timer)
+  }, [shipments, load])
 
   const run = async (key: string, fn: () => Promise<any>, ok: string) => {
     setMsg(null)
@@ -95,20 +147,9 @@ export default function SellerOrders() {
             trackingNumber: f.trackingNumber.trim(),
           }),
         }),
-      'Kargoya verildi ve müşteriye aktarıldı.',
+      'Kargoya verildi. 2 dakika sonra otomatik dağıtıma çıkacaktır.',
     )
   }
-
-  const outForDelivery = (s: any) =>
-    run(
-      `out-${s.id}`,
-      () =>
-        api('/shipments/simulate', {
-          method: 'POST',
-          body: JSON.stringify({ shipmentId: s.id, action: 'out_for_delivery' }),
-        }),
-      'Dağıtıma çıkarıldı.',
-    )
 
   return (
     <>
@@ -147,6 +188,9 @@ export default function SellerOrders() {
           const a = s.shippingAddress || {}
           const f = edit[s.id] || { carrier: '', trackingNumber: '' }
           const isPreparing = lines.length > 0 && lines.every((i) => i.itemStatus === 'preparing')
+          const shippedAt = s.status === 'in_transit' ? getShippedAtMs(s) : null
+          const remainingMs = shippedAt ? shippedAt + AUTO_OUT_FOR_DELIVERY_MS - now : null
+
           return (
             <div key={s.id} className="panel stack">
               <div className="row between">
@@ -157,7 +201,8 @@ export default function SellerOrders() {
                       ? 'Hazırlanıyor'
                       : 'Kargolanacak (Bekliyor)'
                     : (SHIP_STATUS[s.status] ?? s.status)}
-                </span>              </div>
+                </span>
+              </div>
 
               <div className="muted">
                 <div>
@@ -210,27 +255,23 @@ export default function SellerOrders() {
                     disabled={busyId === `ship-${s.id}`}
                     onClick={() => ship(s)}
                   >
-                    Kargoya Ver
+                    {busyId === `ship-${s.id}` ? 'Kaydediliyor…' : 'Kargoya Ver'}
                   </button>
                 </div>
               )}
 
-              {(s.status === 'in_transit' || s.status === 'out_for_delivery') && (
-                <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <span className="muted">
-                    {s.carrier} · <strong>#{s.trackingNumber}</strong>
-                    {s.status === 'out_for_delivery' && ' · Müşterinin teslim alması bekleniyor'}
-                  </span>
-                  {s.status === 'in_transit' && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busyId === `out-${s.id}`}
-                      onClick={() => outForDelivery(s)}
-                    >
-                      Dağıtıma Çıkar
-                    </button>
-                  )}
+              {s.status === 'in_transit' && (
+                <div className="muted" style={{ fontSize: 13 }}>
+                  {s.carrier} · <strong>#{s.trackingNumber}</strong> ·{' '}
+                  {remainingMs !== null && remainingMs > 0
+                    ? `${formatCountdown(remainingMs)} sonra otomatik dağıtıma çıkacak`
+                    : 'Otomatik dağıtıma çıkıyor…'}
+                </div>
+              )}
+
+              {s.status === 'out_for_delivery' && (
+                <div className="muted" style={{ fontSize: 13 }}>
+                  {s.carrier} · <strong>#{s.trackingNumber}</strong> · Müşterinin teslim alması bekleniyor
                 </div>
               )}
 
