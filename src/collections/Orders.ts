@@ -69,15 +69,19 @@ export const Orders: CollectionConfig = {
   hooks: {
     afterChange: [
       async ({ operation, doc, previousDoc, req }) => {
+        if ((req.context as any)?.skipOrderSync) return doc
         if (operation !== 'update' || doc.status === previousDoc?.status) return doc
 
         if (doc.status === 'paid' || doc.status === 'completed') {
+          const syncCtx = { ...(req.context || {}), skipShipmentSync: true }
+
           const orderItems = await req.payload.find({
             collection: 'order-items',
             where: { order: { equals: doc.id } },
             pagination: false,
             depth: 0,
             overrideAccess: true,
+            req,
           })
 
           const existingShipments = await req.payload.find({
@@ -86,6 +90,7 @@ export const Orders: CollectionConfig = {
             pagination: false,
             depth: 0,
             overrideAccess: true,
+            req,
           })
 
           const existingSellerIds = new Set(
@@ -116,6 +121,8 @@ export const Orders: CollectionConfig = {
                 } as any,
                 depth: 0,
                 overrideAccess: true,
+                req,
+                context: syncCtx,
               })
               existingShipments.docs.push(created)
             }
@@ -130,6 +137,8 @@ export const Orders: CollectionConfig = {
                   data: { itemStatus: 'delivered' },
                   depth: 0,
                   overrideAccess: true,
+                  req,
+                  context: syncCtx,
                 })
               }
             }
@@ -142,6 +151,8 @@ export const Orders: CollectionConfig = {
                   data: { status: 'delivered' },
                   depth: 0,
                   overrideAccess: true,
+                  req,
+                  context: syncCtx,
                 })
               }
             }
