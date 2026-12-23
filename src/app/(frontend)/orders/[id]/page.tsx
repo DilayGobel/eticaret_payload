@@ -70,6 +70,10 @@ export default function OrderItemDetailPage() {
   const [busy, setBusy] = useState<string | null>(null)
 
   const load = useCallback(async () => {
+    if (!id) {
+      setLoading(false)
+      return
+    }
     try {
       const res = await api(`/orders/item/${id}`)
       setData(res)
@@ -81,6 +85,16 @@ export default function OrderItemDetailPage() {
     }
   }, [id])
 
+  // 1) İlk yükleme (sayfa açıldığında veriyi çeker)
+  useEffect(() => {
+    if (user) {
+      load()
+    } else if (!authLoading) {
+      setLoading(false)
+    }
+  }, [user, authLoading, load])
+
+  // 2) Kargoda iken 2 dakika dolunca otomatik yenileme
   useEffect(() => {
     const sh = data?.shipment
     if (sh?.status !== 'in_transit') return
