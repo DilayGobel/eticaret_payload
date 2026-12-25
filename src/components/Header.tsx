@@ -25,6 +25,7 @@ export function Header() {
               <Link href="/support">Destek Paneli</Link>
             )}
             {user.role === 'admin' && <a href="/admin">Panel</a>}
+            <Link href="/account">Hesabım</Link>
             <button className="link" onClick={logout}>Çıkış ({user.firstName})</button>
           </>
         ) : (
