@@ -30,6 +30,8 @@ import { Tickets } from './collections/Tickets'
 import { TicketMessages } from './collections/TicketMessages'
 import { InventoryLogs } from './collections/InventoryLogs'
 
+import { SellerApplications } from './collections/SellerApplications'
+
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
@@ -57,6 +59,7 @@ export default buildConfig({
     Tickets,
     TicketMessages,
     InventoryLogs,
+    SellerApplications,
   ],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',

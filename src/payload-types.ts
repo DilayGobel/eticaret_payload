@@ -85,6 +85,7 @@ export interface Config {
     tickets: Ticket;
     'ticket-messages': TicketMessage;
     'inventory-logs': InventoryLog;
+    'seller-applications': SellerApplication;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -114,6 +115,7 @@ export interface Config {
     tickets: TicketsSelect<false> | TicketsSelect<true>;
     'ticket-messages': TicketMessagesSelect<false> | TicketMessagesSelect<true>;
     'inventory-logs': InventoryLogsSelect<false> | InventoryLogsSelect<true>;
+    'seller-applications': SellerApplicationsSelect<false> | SellerApplicationsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -161,6 +163,8 @@ export interface User {
   id: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
+  birthDate?: string | null;
   role: 'admin' | 'support' | 'seller' | 'customer';
   status: 'active' | 'inactive' | 'banned';
   updatedAt: string;
@@ -226,13 +230,20 @@ export interface Seller {
   owner: string | User;
   storeName: string;
   slug: string;
-  taxId: string;
+  description?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  categories?: (string | Category)[] | null;
+  businessType?: ('individual' | 'company') | null;
+  businessName?: string | null;
+  businessAddress?: string | null;
+  taxId?: string | null;
   /**
    * Yüzde (%) cinsinden komisyon oranı
    */
   commissionRate: number;
   status: 'pending' | 'approved' | 'rejected' | 'suspended';
-  payoutIban: string;
+  payoutIban?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -348,8 +359,11 @@ export interface Address {
   type: 'shipping' | 'billing' | 'both';
   city: string;
   district: string;
+  neighborhood?: string | null;
   addressLine: string;
   postalCode?: string | null;
+  isDefaultShipping?: boolean | null;
+  isDefaultBilling?: boolean | null;
   /**
    * Kurumsal fatura için VKN/TCKN (opsiyonel).
    */
@@ -445,7 +459,7 @@ export interface Shipment {
   carrier?: string | null;
   trackingNumber?: string | null;
   /**
-   * Teslimat sırasında kuryeye verilen 6 haneli doğrulama kodu.
+   * Teslimat sırasında girilen 6 haneli doğrulama kodu.
    */
   deliveryCode?: string | null;
   /**
@@ -544,6 +558,33 @@ export interface InventoryLog {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "seller-applications".
+ */
+export interface SellerApplication {
+  id: string;
+  applicationNumber: string;
+  applicant: string | User;
+  storeName: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  categories: (string | Category)[];
+  description: string;
+  businessType: 'individual' | 'company';
+  businessName?: string | null;
+  taxId?: string | null;
+  businessAddress?: string | null;
+  payoutIban?: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string | null;
+  reviewedBy?: (string | null) | User;
+  reviewedAt?: string | null;
+  createdSeller?: (string | null) | Seller;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -637,6 +678,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'inventory-logs';
         value: string | InventoryLog;
+      } | null)
+    | ({
+        relationTo: 'seller-applications';
+        value: string | SellerApplication;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -687,6 +732,8 @@ export interface PayloadMigration {
 export interface UsersSelect<T extends boolean = true> {
   firstName?: T;
   lastName?: T;
+  phone?: T;
+  birthDate?: T;
   role?: T;
   status?: T;
   updatedAt?: T;
@@ -744,6 +791,13 @@ export interface SellersSelect<T extends boolean = true> {
   owner?: T;
   storeName?: T;
   slug?: T;
+  description?: T;
+  contactEmail?: T;
+  contactPhone?: T;
+  categories?: T;
+  businessType?: T;
+  businessName?: T;
+  businessAddress?: T;
   taxId?: T;
   commissionRate?: T;
   status?: T;
@@ -828,8 +882,11 @@ export interface AddressesSelect<T extends boolean = true> {
   type?: T;
   city?: T;
   district?: T;
+  neighborhood?: T;
   addressLine?: T;
   postalCode?: T;
+  isDefaultShipping?: T;
+  isDefaultBilling?: T;
   taxNumber?: T;
   taxOffice?: T;
   updatedAt?: T;
@@ -950,6 +1007,32 @@ export interface InventoryLogsSelect<T extends boolean = true> {
   newStock?: T;
   reason?: T;
   referenceId?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "seller-applications_select".
+ */
+export interface SellerApplicationsSelect<T extends boolean = true> {
+  applicationNumber?: T;
+  applicant?: T;
+  storeName?: T;
+  fullName?: T;
+  email?: T;
+  phone?: T;
+  categories?: T;
+  description?: T;
+  businessType?: T;
+  businessName?: T;
+  taxId?: T;
+  businessAddress?: T;
+  payoutIban?: T;
+  status?: T;
+  rejectionReason?: T;
+  reviewedBy?: T;
+  reviewedAt?: T;
+  createdSeller?: T;
   updatedAt?: T;
   createdAt?: T;
 }

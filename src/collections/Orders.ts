@@ -59,7 +59,9 @@ export const Orders: CollectionConfig = {
   access: {
     read: ({ req: { user } }) => {
       if (user?.role === 'admin' || user?.role === 'support') return true
-      if (user?.role === 'customer') return { customer: { equals: user.id } }
+      if (user?.role === 'customer' || user?.role === 'seller') {
+        return { customer: { equals: user.id } }
+      }
       return false
     },
     create: () => false,
