@@ -568,7 +568,19 @@ export interface SellerApplication {
   fullName: string;
   email: string;
   phone: string;
-  categories: (string | Category)[];
+  categories?: (string | Category)[] | null;
+  /**
+   * Başvuru sahibinin listede olmadığı için eklediği yeni kategoriler. Onaylandığında otomatik olarak kategorilere eklenir.
+   */
+  customCategories?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   description: string;
   businessType: 'individual' | 'company';
   businessName?: string | null;
@@ -1022,6 +1034,7 @@ export interface SellerApplicationsSelect<T extends boolean = true> {
   email?: T;
   phone?: T;
   categories?: T;
+  customCategories?: T;
   description?: T;
   businessType?: T;
   businessName?: T;

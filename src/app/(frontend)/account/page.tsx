@@ -80,6 +80,7 @@ const EMPTY_APP_FORM = {
   email: '',
   phone: '',
   categories: [] as string[],
+  customCategories: [] as string[],
   description: '',
   businessType: 'individual' as 'individual' | 'company',
   businessName: '',
@@ -152,6 +153,7 @@ export default function AccountPage() {
   const [showSellerForm, setShowSellerForm] = useState(false)
   const [appForm, setAppForm] = useState(EMPTY_APP_FORM)
   const [submittingApp, setSubmittingApp] = useState(false)
+  const [newCategoryInput, setNewCategoryInput] = useState('')
 
   // URL ?tab=... desteği (Suspense gerektirmeden)
   useEffect(() => {
@@ -493,37 +495,6 @@ export default function AccountPage() {
     }
   }
 
-  const openSellerForm = (prefillFrom?: any) => {
-    setMsg(null)
-    loadCategories()
-    const u = summary?.user
-    if (prefillFrom) {
-      setAppForm({
-        storeName: prefillFrom.storeName || '',
-        fullName: prefillFrom.fullName || `${u?.firstName || ''} ${u?.lastName || ''}`.trim(),
-        email: prefillFrom.email || u?.email || '',
-        phone: prefillFrom.phone || u?.phone || '',
-        categories: Array.isArray(prefillFrom.categories)
-          ? prefillFrom.categories.map(catIdOf)
-          : [],
-        description: prefillFrom.description || '',
-        businessType: prefillFrom.businessType || 'individual',
-        businessName: prefillFrom.businessName || '',
-        taxId: prefillFrom.taxId || '',
-        businessAddress: prefillFrom.businessAddress || '',
-        payoutIban: prefillFrom.payoutIban || '',
-      })
-    } else {
-      setAppForm({
-        ...EMPTY_APP_FORM,
-        fullName: `${u?.firstName || ''} ${u?.lastName || ''}`.trim(),
-        email: u?.email || '',
-        phone: u?.phone || '',
-      })
-    }
-    setShowSellerForm(true)
-    selectTab('seller')
-  }
 
   const toggleCategory = (id: string) => {
     setAppForm((prev) => ({
@@ -534,15 +505,83 @@ export default function AccountPage() {
     }))
   }
 
+  const addCustomCategory = () => {
+    const clean = newCategoryInput.trim().replace(/\s+/g, ' ')
+    if (clean.length < 2) {
+      setMsg({ ok: false, text: 'Kategori adı en az 2 karakter olmalıdır.' })
+      return
+    }
+    const lower = clean.toLocaleLowerCase('tr-TR')
+
+    // Mevcut listede varsa doğrudan onu seç
+    const existingMatch = categories.find(
+      (c) => catLabel(c).trim().toLocaleLowerCase('tr-TR') === lower,
+    )
+    if (existingMatch) {
+      const mid = String(existingMatch.id)
+      setAppForm((prev) => ({
+        ...prev,
+        categories: prev.categories.includes(mid) ? prev.categories : [...prev.categories, mid],
+      }))
+      setNewCategoryInput('')
+      setMsg(null)
+      return
+    }
+
+    if (appForm.customCategories.some((x) => x.toLocaleLowerCase('tr-TR') === lower)) {
+      setNewCategoryInput('')
+      return
+    }
+
+    if (appForm.customCategories.length >= 10) {
+      setMsg({ ok: false, text: 'En fazla 10 yeni kategori ekleyebilirsiniz.' })
+      return
+    }
+
+    setAppForm((prev) => ({
+      ...prev,
+      customCategories: [...prev.customCategories, clean.slice(0, 60)],
+    }))
+    setNewCategoryInput('')
+    setMsg(null)
+  }
+
+  const removeCustomCategory = (name: string) => {
+    setAppForm((prev) => ({
+      ...prev,
+      customCategories: prev.customCategories.filter((x) => x !== name),
+    }))
+  }
+
   const handleSubmitApplication = async (e: FormEvent) => {
     e.preventDefault()
     setMsg(null)
+
+    const mergedExisting = [...appForm.categories]
+    const mergedCustom = [...appForm.customCategories]
+    const pendingTyped = newCategoryInput.trim().replace(/\s+/g, ' ')
+    if (pendingTyped.length >= 2) {
+      const lower = pendingTyped.toLocaleLowerCase('tr-TR')
+      const existingMatch = categories.find(
+        (c) => catLabel(c).trim().toLocaleLowerCase('tr-TR') === lower,
+      )
+      if (existingMatch) {
+        const mid = String(existingMatch.id)
+        if (!mergedExisting.includes(mid)) mergedExisting.push(mid)
+      } else if (
+        !mergedCustom.some((x) => x.toLocaleLowerCase('tr-TR') === lower) &&
+        mergedCustom.length < 10
+      ) {
+        mergedCustom.push(pendingTyped.slice(0, 60))
+      }
+    }
+
     if (appForm.storeName.trim().length < 2) {
       setMsg({ ok: false, text: 'Mağaza adı en az 2 karakter olmalıdır.' })
       return
     }
-    if (appForm.categories.length === 0) {
-      setMsg({ ok: false, text: 'En az bir satış kategorisi seçmelisiniz.' })
+    if (mergedExisting.length === 0 && mergedCustom.length === 0) {
+      setMsg({ ok: false, text: 'En az bir satış kategorisi seçmeli veya yeni kategori eklemelisiniz.' })
       return
     }
     if (appForm.description.trim().length < 15) {
@@ -563,7 +602,8 @@ export default function AccountPage() {
           fullName: appForm.fullName.trim(),
           email: appForm.email.trim(),
           phone: appForm.phone.trim(),
-          categories: appForm.categories,
+          categories: mergedExisting,
+          customCategories: mergedCustom,
           description: appForm.description.trim(),
           businessType: appForm.businessType,
           businessName: appForm.businessName.trim(),
@@ -572,6 +612,7 @@ export default function AccountPage() {
           payoutIban: appForm.payoutIban.trim(),
         }),
       })
+      setNewCategoryInput('')
       setShowSellerForm(false)
       setMsg({
         ok: true,
@@ -1568,6 +1609,21 @@ export default function AccountPage() {
                                 : '-'}
                             </strong>
                           </div>
+                          */}
+
+                          <div>
+                            <div style={{ fontSize: 12, opacity: 0.8 }}>Kategoriler</div>
+                            <strong>
+                              {[
+                                ...(Array.isArray(application.categories)
+                                  ? application.categories.map(catLabel)
+                                  : []),
+                                ...(Array.isArray(application.customCategories)
+                                  ? application.customCategories.map((x: any) => `${String(x)} (Yeni)`)
+                                  : []),
+                              ].join(', ') || '-'}
+                            </strong>
+                          </div>
                         </div>
 
                         <div style={{ fontSize: 13 }}>
@@ -1709,7 +1765,7 @@ export default function AccountPage() {
                           </div>
                         )}
                       </div>
-
+                      
                       <div className="stack" style={{ gap: 4 }}>
                         <strong style={{ fontSize: 14 }}>3. Başvuru Açıklaması *</strong>
                         <textarea
